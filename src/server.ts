@@ -546,7 +546,7 @@ export function buildApp(
     }
     if (
       filter !== undefined &&
-      !["todas", "abertas", "vencidas", "baixadas"].includes(filter)
+      !["todas", "abertas", "vencidas", "baixadas", "pendentes"].includes(filter)
     ) {
       return invalid(reply);
     }
