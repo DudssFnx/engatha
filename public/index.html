@@ -1178,7 +1178,10 @@ $("form-fluxo").addEventListener("submit", async (e) => { e.preventDefault(); ca
 async function carregarContas() {
   const qs = new URLSearchParams();
   if (finTipo) qs.set("kind", finTipo);
-  const status = finFiltro || $("fin-status").value;
+  let status = finFiltro || $("fin-status").value;
+  // Nas abas A receber/A pagar, "Todas" mostra só as pendentes: conta baixada
+  // sai da aba e fica apenas em Recebidas/Pagas.
+  if (!finFiltro && status === "todas" && finTipo) status = "pendentes";
   if (status && status !== "todas") qs.set("filter", status);
   const r = await api("/api/finance/bills" + (qs.toString() ? "?" + qs.toString() : ""));
   window._contas = r.bills;
