@@ -480,6 +480,8 @@
         <button data-tipo="" class="ativo" type="button">Todas</button>
         <button data-tipo="receber" type="button">A receber</button>
         <button data-tipo="pagar" type="button">A pagar</button>
+        <button data-tipo="recebidas" type="button">Recebidas</button>
+        <button data-tipo="pagas" type="button">Pagas</button>
       </div>
       <div class="barra">
         <div class="campo"><label for="fin-status">Situação</label>
@@ -1145,6 +1147,7 @@ $("form-compra").addEventListener("submit", async (e) => {
 
 // ---------------- financeiro ----------------
 let finTipo = "";
+let finFiltro = null;
 async function carregarFinanceiro() {
   await Promise.all([carregarCategorias(), carregarContatosFinanceiro()]);
   if (!$("fluxo-de").value || !$("fluxo-ate").value) {
@@ -1175,7 +1178,7 @@ $("form-fluxo").addEventListener("submit", async (e) => { e.preventDefault(); ca
 async function carregarContas() {
   const qs = new URLSearchParams();
   if (finTipo) qs.set("kind", finTipo);
-  const status = $("fin-status").value;
+  const status = finFiltro || $("fin-status").value;
   if (status && status !== "todas") qs.set("filter", status);
   const r = await api("/api/finance/bills" + (qs.toString() ? "?" + qs.toString() : ""));
   window._contas = r.bills;
@@ -1197,11 +1200,26 @@ document.querySelectorAll("#fin-tipos button").forEach((btn) => {
   btn.addEventListener("click", () => {
     document.querySelectorAll("#fin-tipos button").forEach((b) => b.classList.remove("ativo"));
     btn.classList.add("ativo");
-    finTipo = btn.dataset.tipo;
+    const t = btn.dataset.tipo;
+    if (t === "recebidas" || t === "pagas") {
+      finTipo = t === "recebidas" ? "receber" : "pagar";
+      finFiltro = "baixadas";
+      $("fin-status").value = "baixadas";
+    } else {
+      finTipo = t;
+      finFiltro = null;
+    }
     carregarContas();
   });
 });
-$("fin-status").addEventListener("change", carregarContas);
+$("fin-status").addEventListener("change", () => {
+  if (finFiltro) {
+    finFiltro = null;
+    document.querySelectorAll("#fin-tipos button").forEach((b) =>
+      b.classList.toggle("ativo", b.dataset.tipo === finTipo));
+  }
+  carregarContas();
+});
 
 function abrirBaixa(id) {
   const b = (window._contas || []).find((x) => x.id === id);
