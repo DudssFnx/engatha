@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildApp } from "../src/server.js";
+import { todayStr } from "../src/store.js";
 
 // ------------------------------------------------------------ helpers
 
@@ -418,4 +419,20 @@ test("relatórios exigem login, validam as datas e isolam as empresas", async ()
   assert.equal(csvB.statusCode, 200);
   assert.ok(!csvB.body.includes("Mercado Bom"));
   await app.close();
+});
+
+// ------------------------------------------------------------ fuso horário
+
+test("fuso: o 'hoje' do sistema é o de São Paulo (UTC-3), não o do servidor", () => {
+  // São Paulo está sempre em UTC-3 desde 2019 (sem horário de verão): a data
+  // esperada é a de agora menos 3h, em UTC. A tolerância cobre a virada da
+  // meia-noite entre as duas leituras.
+  const sp = () => new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+  const antes = sp();
+  const obtido = todayStr();
+  const depois = sp();
+  assert.ok(
+    obtido === antes || obtido === depois,
+    `todayStr=${obtido}, esperado SP=${antes}/${depois}`,
+  );
 });
