@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Giro — Gestão para pequenos negócios</title>
+<title>Engatha — Gestão para pequenos negócios</title>
 <style>
   /* Paleta provisória (Fase 1) — a final troca só estas variáveis. */
   :root{
@@ -162,7 +162,7 @@
 <!-- ==================== LOGIN / CADASTRO ==================== -->
 <div id="tela-auth" class="auth-wrap">
   <div class="auth-card">
-    <div class="brand">Giro<small>Gestão para pequenos negócios</small></div>
+    <div class="brand">Engatha<small>Gestão para pequenos negócios</small></div>
     <div class="auth-tabs">
       <button id="tab-login" class="ativo" type="button">Entrar</button>
       <button id="tab-cadastro" type="button">Criar conta da empresa</button>
@@ -195,7 +195,7 @@
 <!-- ==================== APP ==================== -->
 <div id="tela-app" class="app oculto">
   <nav class="menu">
-    <div class="brand">Giro</div>
+    <div class="brand">Engatha</div>
     <div class="empresa" id="menu-empresa"></div>
     <button data-view="inicio" class="ativo" type="button">Início</button>
     <button data-view="produtos" type="button">Produtos</button>
@@ -576,7 +576,7 @@
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-const token = () => localStorage.getItem("giro_token");
+const token = () => localStorage.getItem("engatha_token");
 const fmtBRL = (cents) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -665,13 +665,13 @@ $("form-cadastro").addEventListener("submit", async (e) => {
   } catch (err) { mostrarErroAuth(err.message); }
 });
 function entrar(r) {
-  localStorage.setItem("giro_token", r.token);
+  localStorage.setItem("engatha_token", r.token);
   eu = r.user; empresa = r.company;
   montarApp();
 }
 $("btn-sair").addEventListener("click", async () => {
   try { await api("/api/auth/logout", { method: "POST" }); } catch (_) {}
-  localStorage.removeItem("giro_token");
+  localStorage.removeItem("engatha_token");
   location.reload();
 });
 
@@ -1280,7 +1280,7 @@ async function baixarCsv(tipo) {
   const blob = await res.blob();
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `giro-relatorio-${tipo}.csv`;
+  a.download = `engatha-relatorio-${tipo}.csv`;
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -1407,7 +1407,7 @@ $("form-funcionario").addEventListener("submit", async (e) => {
     eu = r.user; empresa = r.company;
     montarApp();
   } catch (_) {
-    localStorage.removeItem("giro_token");
+    localStorage.removeItem("engatha_token");
   }
 })();
 </script>
