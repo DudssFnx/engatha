@@ -269,10 +269,16 @@ const DEFAULT_CATEGORIES = [
 
 /** Data de hoje no fuso local, como AAAA-MM-DD (comparável como texto). */
 export function todayStr(): string {
-  const d = new Date();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${d.getFullYear()}-${mm}-${dd}`;
+  // O "hoje" do negócio é o de São Paulo — o servidor (Render) roda em UTC, e
+  // usar a data dele fazia a conta que vence hoje virar "vencida" a partir das
+  // 21h de São Paulo (e o mês do plano virar até 3h antes). O formato en-CA
+  // entrega YYYY-MM-DD.
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
 }
 
 export type Result<T> =
