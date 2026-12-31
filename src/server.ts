@@ -1,0 +1,865 @@
+// Giro — servidor Fastify.
+//
+// Rotas:
+//   GET  /api/health
+//   POST /api/auth/register  { companyName, ownerName, email, password }
+//   POST /api/auth/login     { email, password }
+//   POST /api/auth/logout
+//   GET  /api/auth/me
+//   GET  /api/users          (só dono) | POST /api/users (só dono)
+//   GET  /api/products?search= | POST /api/products
+//   GET  /api/products/:id | PUT /api/products/:id | DELETE /api/products/:id
+//   GET  /api/contacts?type= | POST /api/contacts
+//   PUT  /api/contacts/:id | DELETE /api/contacts/:id
+//   GET  /api/stock/balances | GET /api/stock/alerts
+//   GET  /api/stock/movements?productId= | POST /api/stock/movements
+//   GET  /api/sales-orders | POST /api/sales-orders | GET /api/sales-orders/:id
+//   POST /api/sales-orders/:id/attend | POST /api/sales-orders/:id/cancel
+//   GET  /api/purchase-orders | POST /api/purchase-orders | GET /api/purchase-orders/:id
+//   POST /api/purchase-orders/:id/receive | POST /api/purchase-orders/:id/cancel
+//   GET  /api/finance/bills?kind=&filter= | POST /api/finance/bills
+//   POST /api/finance/bills/:id/payments
+//   GET  /api/finance/cashflow?from=&to= | GET /api/finance/categories
+//   GET  /api/dashboard
+//   GET  /api/reports/sales | /api/reports/finance | /api/reports/stock | /api/reports/dre
+//   GET  /api/reports/sales.csv | .csv de cada relatório (mesmos números, em CSV)
+//   GET  /api/billing | POST /api/billing/checkout { plano } (só dono)
+//   POST /api/billing/portal (só dono) | POST /api/billing/webhook (Stripe)
+//
+// Autenticação: header "Authorization: Bearer <token de sessão>".
+// Toda rota logada opera SOMENTE na empresa do usuário do token.
+
+import Fastify, {
+  FastifyInstance,
+  FastifyReply,
+  FastifyRequest,
+} from "fastify";
+import fastifyStatic from "@fastify/static";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import path from "node:path";
+import {
+  GiroStore,
+  User,
+  ContactType,
+  MovementType,
+  Result,
+  PaymentMethod,
+  OrderItemInput,
+  BillKind,
+  BillFilter,
+  PLAN_LIST,
+} from "./store.js";
+import {
+  BillingProvider,
+  BillingError,
+  createBillingProvider,
+  handleStripeEvent,
+} from "./billing.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+export interface BuiltApp {
+  app: FastifyInstance;
+  store: GiroStore;
+  billing: BillingProvider;
+}
+
+declare module "fastify" {
+  interface FastifyRequest {
+    user?: User;
+  }
+}
+
+// ------------------------------------------------------------ validação
+
+function isStr(v: unknown, min = 1): v is string {
+  return typeof v === "string" && v.trim().length >= min;
+}
+
+function isNonNegInt(v: unknown): v is number {
+  return typeof v === "number" && Number.isInteger(v) && v >= 0;
+}
+
+function isPosInt(v: unknown): v is number {
+  return typeof v === "number" && Number.isInteger(v) && v > 0;
+}
+
+function bodyOf(req: FastifyRequest): Record<string, unknown> {
+  return (req.body ?? {}) as Record<string, unknown>;
+}
+
+function isPaymentMethod(v: unknown): v is PaymentMethod {
+  return v === "pix" || v === "boleto" || v === "cartao" || v === "dinheiro";
+}
+
+/** Data AAAA-MM-DD válida (formato e existência no calendário). */
+function isDateStr(v: unknown): v is string {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const [y, m, d] = v.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d
+  );
+}
+
+/** Itens de pedido: produto + quantidade; valor unitário é opcional (snapshot). */
+function orderItemsInput(b: Record<string, unknown>): OrderItemInput[] | null {
+  if (!Array.isArray(b.items) || b.items.length === 0) return null;
+  const items: OrderItemInput[] = [];
+  for (const raw of b.items) {
+    const it = (raw ?? {}) as Record<string, unknown>;
+    if (!isStr(it.productId, 1) || !isPosInt(it.quantity)) return null;
+    if (it.unitValueCents !== undefined && !isNonNegInt(it.unitValueCents)) {
+      return null;
+    }
+    items.push({
+      productId: it.productId as string,
+      quantity: it.quantity as number,
+      ...(it.unitValueCents !== undefined
+        ? { unitValueCents: it.unitValueCents as number }
+        : {}),
+    });
+  }
+  return items;
+}
+
+function sendResult<T>(reply: FastifyReply, result: Result<T>, status = 200): void {
+  if (result.ok) {
+    reply.code(status).send(result.value);
+  } else {
+    reply.code(result.status).send({ error: result.error });
+  }
+}
+
+function invalid(reply: FastifyReply): void {
+  reply.code(400).send({ error: "dados_invalidos" });
+}
+
+// ------------------------------------------------------------ CSV (Fase 4)
+
+/** Valor em centavos como texto de planilha brasileira: 123456 → "1.234,56". */
+function csvMoney(cents: number): string {
+  return (cents / 100).toLocaleString("pt-BR", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+function csvCell(v: string | number): string {
+  const s = String(v);
+  return /[";\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+/** CSV com separador ";" e BOM, para abrir certo no Excel/LibreOffice. */
+function sendCsv(reply: FastifyReply, filename: string, rows: (string | number)[][]): void {
+  const body =
+    "\uFEFF" + rows.map((r) => r.map(csvCell).join(";")).join("\r\n") + "\r\n";
+  reply
+    .header("Content-Type", "text/csv; charset=utf-8")
+    .header("Content-Disposition", `attachment; filename="${filename}"`)
+    .send(body);
+}
+
+const BILL_STATUS_LABEL: Record<string, string> = {
+  aberta: "Aberta",
+  parcial: "Parcial",
+  vencida: "Vencida",
+  baixada: "Baixada",
+};
+
+export function buildApp(
+  opts: { billing?: BillingProvider } = {},
+): BuiltApp {
+  const store = new GiroStore();
+  const billing = opts.billing ?? createBillingProvider();
+  const app = Fastify({ logger: false });
+
+  app.register(fastifyStatic, {
+    root: path.join(__dirname, "..", "public"),
+    prefix: "/",
+  });
+
+  app.get("/api/health", async () => ({
+    ok: true,
+    service: "giro",
+    billingConfigured: billing.configured,
+  }));
+
+  // ---------------------------------------------------------- auth
+
+  app.post("/api/auth/register", async (req, reply) => {
+    const b = bodyOf(req);
+    if (
+      !isStr(b.companyName, 2) ||
+      !isStr(b.ownerName, 2) ||
+      !isStr(b.email, 3) ||
+      !String(b.email).includes("@") ||
+      !isStr(b.password, 6)
+    ) {
+      return invalid(reply);
+    }
+    const result = store.registerCompany({
+      companyName: b.companyName as string,
+      ownerName: b.ownerName as string,
+      email: b.email as string,
+      password: b.password as string,
+    });
+    sendResult(reply, result, 201);
+  });
+
+  app.post("/api/auth/login", async (req, reply) => {
+    const b = bodyOf(req);
+    if (!isStr(b.email, 3) || !isStr(b.password, 1)) return invalid(reply);
+    const result = store.login(b.email as string, b.password as string);
+    sendResult(reply, result);
+  });
+
+  // Hook de autenticação para tudo que vem depois (rotas logadas).
+  const requireAuth = async (req: FastifyRequest, reply: FastifyReply) => {
+    const header = req.headers.authorization ?? "";
+    const token = header.startsWith("Bearer ") ? header.slice(7) : undefined;
+    const user = store.userForToken(token);
+    if (!user) {
+      reply.code(401).send({ error: "nao_autenticado" });
+      return;
+    }
+    req.user = user;
+  };
+
+  app.post("/api/auth/logout", { preHandler: requireAuth }, async (req, reply) => {
+    const header = req.headers.authorization ?? "";
+    store.logout(header.slice(7));
+    reply.send({ ok: true });
+  });
+
+  app.get("/api/auth/me", { preHandler: requireAuth }, async (req, reply) => {
+    const user = req.user!;
+    reply.send({ user, company: store.companyById(user.companyId) });
+  });
+
+  // ---------------------------------------------------------- usuários (equipe)
+
+  app.get("/api/users", { preHandler: requireAuth }, async (req, reply) => {
+    reply.send({ users: store.listUsers(req.user!.companyId) });
+  });
+
+  app.post("/api/users", { preHandler: requireAuth }, async (req, reply) => {
+    if (req.user!.role !== "dono") {
+      return reply.code(403).send({ error: "sem_permissao" });
+    }
+    const b = bodyOf(req);
+    if (
+      !isStr(b.name, 2) ||
+      !isStr(b.email, 3) ||
+      !String(b.email).includes("@") ||
+      !isStr(b.password, 6)
+    ) {
+      return invalid(reply);
+    }
+    const result = store.createEmployee(req.user!.companyId, {
+      name: b.name as string,
+      email: b.email as string,
+      password: b.password as string,
+    });
+    sendResult(reply, result, 201);
+  });
+
+  // ---------------------------------------------------------- produtos
+
+  app.get("/api/products", { preHandler: requireAuth }, async (req, reply) => {
+    const q = (req.query as Record<string, string>).search ?? "";
+    reply.send({ products: store.listProducts(req.user!.companyId, q) });
+  });
+
+  function productInput(req: FastifyRequest) {
+    const b = bodyOf(req);
+    if (
+      !isStr(b.name, 1) ||
+      !isStr(b.sku, 1) ||
+      !isStr(b.unit, 1) ||
+      !isNonNegInt(b.costCents) ||
+      !isNonNegInt(b.priceCents) ||
+      !isNonNegInt(b.minStock)
+    ) {
+      return null;
+    }
+    return {
+      name: b.name as string,
+      sku: b.sku as string,
+      unit: b.unit as string,
+      costCents: b.costCents as number,
+      priceCents: b.priceCents as number,
+      minStock: b.minStock as number,
+    };
+  }
+
+  app.post("/api/products", { preHandler: requireAuth }, async (req, reply) => {
+    const input = productInput(req);
+    if (!input) return invalid(reply);
+    sendResult(reply, store.createProduct(req.user!.companyId, input), 201);
+  });
+
+  app.get("/api/products/:id", { preHandler: requireAuth }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const product = store.getProduct(req.user!.companyId, id);
+    if (!product) return reply.code(404).send({ error: "nao_encontrado" });
+    reply.send(product);
+  });
+
+  app.put("/api/products/:id", { preHandler: requireAuth }, async (req, reply) => {
+    const input = productInput(req);
+    if (!input) return invalid(reply);
+    const { id } = req.params as { id: string };
+    sendResult(reply, store.updateProduct(req.user!.companyId, id, input));
+  });
+
+  app.delete("/api/products/:id", { preHandler: requireAuth }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    sendResult(reply, store.deleteProduct(req.user!.companyId, id));
+  });
+
+  // ---------------------------------------------------------- contatos
+
+  app.get("/api/contacts", { preHandler: requireAuth }, async (req, reply) => {
+    const type = (req.query as Record<string, string>).type as
+      | ContactType
+      | undefined;
+    if (type !== undefined && type !== "cliente" && type !== "fornecedor") {
+      return invalid(reply);
+    }
+    reply.send({ contacts: store.listContacts(req.user!.companyId, type) });
+  });
+
+  function contactInput(req: FastifyRequest) {
+    const b = bodyOf(req);
+    if (
+      !isStr(b.name, 1) ||
+      (b.type !== "cliente" && b.type !== "fornecedor")
+    ) {
+      return null;
+    }
+    return {
+      name: b.name as string,
+      type: b.type as ContactType,
+      email: typeof b.email === "string" ? b.email : "",
+      phone: typeof b.phone === "string" ? b.phone : "",
+      document: typeof b.document === "string" ? b.document : "",
+    };
+  }
+
+  app.post("/api/contacts", { preHandler: requireAuth }, async (req, reply) => {
+    const input = contactInput(req);
+    if (!input) return invalid(reply);
+    sendResult(reply, store.createContact(req.user!.companyId, input), 201);
+  });
+
+  app.put("/api/contacts/:id", { preHandler: requireAuth }, async (req, reply) => {
+    const input = contactInput(req);
+    if (!input) return invalid(reply);
+    const { id } = req.params as { id: string };
+    sendResult(reply, store.updateContact(req.user!.companyId, id, input));
+  });
+
+  app.delete("/api/contacts/:id", { preHandler: requireAuth }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    sendResult(reply, store.deleteContact(req.user!.companyId, id));
+  });
+
+  // ---------------------------------------------------------- estoque
+
+  app.get("/api/stock/balances", { preHandler: requireAuth }, async (req, reply) => {
+    reply.send({ balances: store.balances(req.user!.companyId) });
+  });
+
+  app.get("/api/stock/alerts", { preHandler: requireAuth }, async (req, reply) => {
+    reply.send({ alerts: store.lowStockAlerts(req.user!.companyId) });
+  });
+
+  app.get("/api/stock/movements", { preHandler: requireAuth }, async (req, reply) => {
+    const productId = (req.query as Record<string, string>).productId;
+    reply.send({
+      movements: store.listMovements(req.user!.companyId, productId),
+    });
+  });
+
+  app.post("/api/stock/movements", { preHandler: requireAuth }, async (req, reply) => {
+    const b = bodyOf(req);
+    if (
+      !isStr(b.productId, 1) ||
+      (b.type !== "entrada" && b.type !== "saida") ||
+      !isPosInt(b.quantity) ||
+      !isStr(b.reason, 1)
+    ) {
+      return invalid(reply);
+    }
+    const result = store.createMovement(req.user!.companyId, req.user!.id, {
+      productId: b.productId as string,
+      type: b.type as MovementType,
+      quantity: b.quantity as number,
+      reason: b.reason as string,
+    });
+    sendResult(reply, result, 201);
+  });
+
+  // ---------------------------------------------------------- pedidos de venda
+
+  app.get("/api/sales-orders", { preHandler: requireAuth }, async (req, reply) => {
+    reply.send({ orders: store.listSalesOrders(req.user!.companyId) });
+  });
+
+  app.post("/api/sales-orders", { preHandler: requireAuth }, async (req, reply) => {
+    const b = bodyOf(req);
+    const items = orderItemsInput(b);
+    if (
+      !isStr(b.contactId, 1) ||
+      !items ||
+      !isDateStr(b.dueDate) ||
+      !isPaymentMethod(b.paymentMethod) ||
+      (b.discountCents !== undefined && !isNonNegInt(b.discountCents)) ||
+      (b.category !== undefined && typeof b.category !== "string")
+    ) {
+      return invalid(reply);
+    }
+    const result = store.createSalesOrder(req.user!.companyId, req.user!.id, {
+      contactId: b.contactId as string,
+      items,
+      discountCents: (b.discountCents as number | undefined) ?? 0,
+      dueDate: b.dueDate as string,
+      paymentMethod: b.paymentMethod as PaymentMethod,
+      category: b.category as string | undefined,
+    });
+    sendResult(reply, result, 201);
+  });
+
+  app.get("/api/sales-orders/:id", { preHandler: requireAuth }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const order = store.getSalesOrder(req.user!.companyId, id);
+    if (!order) return reply.code(404).send({ error: "nao_encontrado" });
+    reply.send(order);
+  });
+
+  function settleOpts(req: FastifyRequest) {
+    const b = bodyOf(req);
+    if (b.paymentDate !== undefined && !isDateStr(b.paymentDate)) return null;
+    if (b.paymentMethod !== undefined && !isPaymentMethod(b.paymentMethod)) return null;
+    return {
+      paidNow: b.paidNow === true,
+      paymentDate: b.paymentDate as string | undefined,
+      paymentMethod: b.paymentMethod as PaymentMethod | undefined,
+    };
+  }
+
+  app.post("/api/sales-orders/:id/attend", { preHandler: requireAuth }, async (req, reply) => {
+    const opts = settleOpts(req);
+    if (!opts) return invalid(reply);
+    const { id } = req.params as { id: string };
+    sendResult(reply, store.attendSalesOrder(req.user!.companyId, req.user!.id, id, opts));
+  });
+
+  app.post("/api/sales-orders/:id/cancel", { preHandler: requireAuth }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    sendResult(reply, store.cancelSalesOrder(req.user!.companyId, req.user!.id, id));
+  });
+
+  // ---------------------------------------------------------- pedidos de compra
+
+  app.get("/api/purchase-orders", { preHandler: requireAuth }, async (req, reply) => {
+    reply.send({ orders: store.listPurchaseOrders(req.user!.companyId) });
+  });
+
+  app.post("/api/purchase-orders", { preHandler: requireAuth }, async (req, reply) => {
+    const b = bodyOf(req);
+    const items = orderItemsInput(b);
+    if (
+      !isStr(b.contactId, 1) ||
+      !items ||
+      !isDateStr(b.dueDate) ||
+      !isPaymentMethod(b.paymentMethod) ||
+      (b.category !== undefined && typeof b.category !== "string")
+    ) {
+      return invalid(reply);
+    }
+    const result = store.createPurchaseOrder(req.user!.companyId, req.user!.id, {
+      contactId: b.contactId as string,
+      items,
+      dueDate: b.dueDate as string,
+      paymentMethod: b.paymentMethod as PaymentMethod,
+      category: b.category as string | undefined,
+    });
+    sendResult(reply, result, 201);
+  });
+
+  app.get("/api/purchase-orders/:id", { preHandler: requireAuth }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const order = store.getPurchaseOrder(req.user!.companyId, id);
+    if (!order) return reply.code(404).send({ error: "nao_encontrado" });
+    reply.send(order);
+  });
+
+  app.post("/api/purchase-orders/:id/receive", { preHandler: requireAuth }, async (req, reply) => {
+    const opts = settleOpts(req);
+    if (!opts) return invalid(reply);
+    const { id } = req.params as { id: string };
+    sendResult(reply, store.receivePurchaseOrder(req.user!.companyId, req.user!.id, id, opts));
+  });
+
+  app.post("/api/purchase-orders/:id/cancel", { preHandler: requireAuth }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    sendResult(reply, store.cancelPurchaseOrder(req.user!.companyId, req.user!.id, id));
+  });
+
+  // ---------------------------------------------------------- financeiro
+
+  app.get("/api/finance/bills", { preHandler: requireAuth }, async (req, reply) => {
+    const q = req.query as Record<string, string>;
+    const kind = q.kind as BillKind | undefined;
+    const filter = q.filter as BillFilter | undefined;
+    if (kind !== undefined && kind !== "receber" && kind !== "pagar") {
+      return invalid(reply);
+    }
+    if (
+      filter !== undefined &&
+      !["todas", "abertas", "vencidas", "baixadas"].includes(filter)
+    ) {
+      return invalid(reply);
+    }
+    reply.send({ bills: store.listBills(req.user!.companyId, { kind, filter }) });
+  });
+
+  app.post("/api/finance/bills", { preHandler: requireAuth }, async (req, reply) => {
+    const b = bodyOf(req);
+    if (
+      (b.kind !== "receber" && b.kind !== "pagar") ||
+      !isStr(b.description, 1) ||
+      !isPosInt(b.amountCents) ||
+      !isDateStr(b.dueDate) ||
+      !isPaymentMethod(b.paymentMethod) ||
+      (b.contactId !== undefined && b.contactId !== null && !isStr(b.contactId, 1)) ||
+      (b.category !== undefined && typeof b.category !== "string")
+    ) {
+      return invalid(reply);
+    }
+    const result = store.createBill(req.user!.companyId, req.user!.id, {
+      kind: b.kind as BillKind,
+      description: b.description as string,
+      contactId: (b.contactId as string | null | undefined) ?? null,
+      category: b.category as string | undefined,
+      amountCents: b.amountCents as number,
+      dueDate: b.dueDate as string,
+      paymentMethod: b.paymentMethod as PaymentMethod,
+    });
+    sendResult(reply, result, 201);
+  });
+
+  app.post("/api/finance/bills/:id/payments", { preHandler: requireAuth }, async (req, reply) => {
+    const b = bodyOf(req);
+    if (
+      !isPosInt(b.amountCents) ||
+      !isPaymentMethod(b.paymentMethod) ||
+      (b.date !== undefined && !isDateStr(b.date))
+    ) {
+      return invalid(reply);
+    }
+    const { id } = req.params as { id: string };
+    const result = store.payBill(req.user!.companyId, req.user!.id, id, {
+      amountCents: b.amountCents as number,
+      date: b.date as string | undefined,
+      paymentMethod: b.paymentMethod as PaymentMethod,
+    });
+    sendResult(reply, result, 201);
+  });
+
+  app.get("/api/finance/cashflow", { preHandler: requireAuth }, async (req, reply) => {
+    const q = req.query as Record<string, string>;
+    if (
+      (q.from !== undefined && !isDateStr(q.from)) ||
+      (q.to !== undefined && !isDateStr(q.to))
+    ) {
+      return invalid(reply);
+    }
+    reply.send(store.cashFlow(req.user!.companyId, q.from, q.to));
+  });
+
+  app.get("/api/finance/categories", { preHandler: requireAuth }, async (req, reply) => {
+    reply.send({ categories: store.listCategories(req.user!.companyId) });
+  });
+
+  // ---------------------------------------------------------- dashboard
+
+  app.get("/api/dashboard", { preHandler: requireAuth }, async (req, reply) => {
+    reply.send(store.dashboard(req.user!.companyId));
+  });
+
+  // ---------------------------------------------------------- relatórios (Fase 4)
+
+  function reportQuery(req: FastifyRequest, reply: FastifyReply) {
+    const q = req.query as Record<string, string>;
+    if (
+      (q.from !== undefined && !isDateStr(q.from)) ||
+      (q.to !== undefined && !isDateStr(q.to))
+    ) {
+      invalid(reply);
+      return null;
+    }
+    return { from: q.from as string | undefined, to: q.to as string | undefined };
+  }
+
+  app.get("/api/reports/sales", { preHandler: requireAuth }, async (req, reply) => {
+    const period = reportQuery(req, reply);
+    if (!period) return;
+    reply.send(store.reportSales(req.user!.companyId, period.from, period.to));
+  });
+
+  app.get("/api/reports/finance", { preHandler: requireAuth }, async (req, reply) => {
+    const period = reportQuery(req, reply);
+    if (!period) return;
+    reply.send(store.reportFinance(req.user!.companyId, period.from, period.to));
+  });
+
+  app.get("/api/reports/stock", { preHandler: requireAuth }, async (req, reply) => {
+    const period = reportQuery(req, reply);
+    if (!period) return;
+    reply.send(store.reportStock(req.user!.companyId, period.from, period.to));
+  });
+
+  app.get("/api/reports/dre", { preHandler: requireAuth }, async (req, reply) => {
+    const period = reportQuery(req, reply);
+    if (!period) return;
+    reply.send(store.reportDRE(req.user!.companyId, period.from, period.to));
+  });
+
+  // CSV de cada relatório: mesmos números da tela, em planilha brasileira.
+
+  app.get("/api/reports/sales.csv", { preHandler: requireAuth }, async (req, reply) => {
+    const period = reportQuery(req, reply);
+    if (!period) return;
+    const r = store.reportSales(req.user!.companyId, period.from, period.to);
+    sendCsv(reply, "giro-relatorio-vendas.csv", [
+      ["Relatório de vendas", "De", r.from, "Até", r.to],
+      [],
+      ["Vendas por cliente"],
+      ["Cliente", "Pedidos", "Total (R$)"],
+      ...r.byContact.map((c) => [c.contactName, c.ordersCount, csvMoney(c.totalCents)]),
+      [],
+      ["Vendas por produto"],
+      ["Produto", "SKU", "Quantidade", "Total (R$)"],
+      ...r.byProduct.map((p) => [p.productName, p.sku, p.quantity, csvMoney(p.totalCents)]),
+      [],
+      ["Resumo"],
+      ["Subtotal (R$)", csvMoney(r.subtotalCents)],
+      ["Descontos (R$)", csvMoney(r.discountCents)],
+      ["Total vendido (R$)", csvMoney(r.totalCents)],
+      ["Pedidos atendidos", r.ordersCount],
+      ["Ticket médio (R$)", csvMoney(r.avgTicketCents)],
+    ]);
+  });
+
+  app.get("/api/reports/finance.csv", { preHandler: requireAuth }, async (req, reply) => {
+    const period = reportQuery(req, reply);
+    if (!period) return;
+    const r = store.reportFinance(req.user!.companyId, period.from, period.to);
+    const statusRows = (rows: typeof r.receberByStatus) =>
+      rows.map((s) => [
+        BILL_STATUS_LABEL[s.status] ?? s.status,
+        s.count,
+        csvMoney(s.amountCents),
+        csvMoney(s.remainingCents),
+      ]);
+    sendCsv(reply, "giro-relatorio-financeiro.csv", [
+      ["Relatório financeiro", "De", r.from, "Até", r.to],
+      [],
+      ["A receber por situação (posição atual)"],
+      ["Situação", "Contas", "Valor (R$)", "Em aberto (R$)"],
+      ...statusRows(r.receberByStatus),
+      [],
+      ["A pagar por situação (posição atual)"],
+      ["Situação", "Contas", "Valor (R$)", "Em aberto (R$)"],
+      ...statusRows(r.pagarByStatus),
+      [],
+      ["Por categoria (posição atual)"],
+      ["Categoria", "A receber (R$)", "Recebido (R$)", "A pagar (R$)", "Pago (R$)"],
+      ...r.byCategory.map((c) => [
+        c.category,
+        csvMoney(c.receberAmountCents),
+        csvMoney(c.receberPaidCents),
+        csvMoney(c.pagarAmountCents),
+        csvMoney(c.pagarPaidCents),
+      ]),
+      [],
+      ["Realizado no período (baixas)"],
+      ["Recebido (R$)", csvMoney(r.realized.recebidoCents)],
+      ["Pago (R$)", csvMoney(r.realized.pagoCents)],
+      ["Saldo (R$)", csvMoney(r.realized.saldoCents)],
+    ]);
+  });
+
+  app.get("/api/reports/stock.csv", { preHandler: requireAuth }, async (req, reply) => {
+    const period = reportQuery(req, reply);
+    if (!period) return;
+    const r = store.reportStock(req.user!.companyId, period.from, period.to);
+    sendCsv(reply, "giro-relatorio-estoque.csv", [
+      ["Relatório de estoque", "De", r.from, "Até", r.to],
+      [],
+      ["Posição atual"],
+      ["Produto", "SKU", "Saldo", "Mínimo", "Valor a custo (R$)", "Valor a preço de venda (R$)"],
+      ...r.positions.map((p) => [
+        p.productName,
+        p.sku,
+        p.balance,
+        p.minStock,
+        csvMoney(p.costValueCents),
+        csvMoney(p.priceValueCents),
+      ]),
+      ["Total", "", r.totals.balance, "", csvMoney(r.totals.costValueCents), csvMoney(r.totals.priceValueCents)],
+      [],
+      ["Produtos parados (sem saída no período)"],
+      ["Produto", "SKU", "Saldo", "Última saída"],
+      ...r.idle.map((p) => [p.productName, p.sku, p.balance, p.lastExitDate ?? "—"]),
+    ]);
+  });
+
+  app.get("/api/reports/dre.csv", { preHandler: requireAuth }, async (req, reply) => {
+    const period = reportQuery(req, reply);
+    if (!period) return;
+    const r = store.reportDRE(req.user!.companyId, period.from, period.to);
+    sendCsv(reply, "giro-dre-simplificado.csv", [
+      ["DRE simplificado", "De", r.from, "Até", r.to],
+      [],
+      ["Receitas realizadas"],
+      ["Categoria", "Valor (R$)"],
+      ...r.receitas.map((c) => [c.category, csvMoney(c.totalCents)]),
+      ["Total de receitas (R$)", csvMoney(r.totalReceitasCents)],
+      [],
+      ["Despesas realizadas"],
+      ["Categoria", "Valor (R$)"],
+      ...r.despesas.map((c) => [c.category, csvMoney(c.totalCents)]),
+      ["Total de despesas (R$)", csvMoney(r.totalDespesasCents)],
+      [],
+      ["Resultado do período (R$)", csvMoney(r.resultadoCents)],
+    ]);
+  });
+
+  // ---------------------------------------------------------- planos e cobrança (Fase 3)
+
+  const baseUrl = () =>
+    (process.env.PUBLIC_BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
+
+  function billingError(reply: FastifyReply, err: unknown): void {
+    if (err instanceof BillingError) {
+      reply.code(503).send({ error: err.code });
+    } else {
+      reply.code(502).send({ error: "stripe_indisponivel" });
+    }
+  }
+
+  app.get("/api/billing", { preHandler: requireAuth }, async (req, reply) => {
+    const company = store.companyById(req.user!.companyId)!;
+    reply.send({
+      plan: company.plan,
+      status: company.subscriptionStatus,
+      stripeConfigured: billing.configured,
+      hasStripeCustomer: company.stripeCustomerId !== null,
+      usage: store.billingUsage(company.id),
+      plans: PLAN_LIST,
+    });
+  });
+
+  app.post("/api/billing/checkout", { preHandler: requireAuth }, async (req, reply) => {
+    if (req.user!.role !== "dono") {
+      return reply.code(403).send({ error: "sem_permissao" });
+    }
+    const b = bodyOf(req);
+    if (b.plano !== "essencial" && b.plano !== "pro") return invalid(reply);
+    const company = store.companyById(req.user!.companyId)!;
+    try {
+      const session = await billing.createCheckoutSession({
+        companyId: company.id,
+        companyName: company.name,
+        email: req.user!.email,
+        plan: b.plano,
+        stripeCustomerId: company.stripeCustomerId,
+        successUrl: `${baseUrl()}/?billing=sucesso`,
+        cancelUrl: `${baseUrl()}/?billing=cancelado`,
+      });
+      // Guarda o cliente já na criação: os webhooks encontram a empresa
+      // pelo customer id mesmo antes do checkout ser concluído.
+      if (session.customerId !== company.stripeCustomerId) {
+        store.setStripeCustomerId(company.id, session.customerId);
+      }
+      reply.send({ url: session.url });
+    } catch (err) {
+      billingError(reply, err);
+    }
+  });
+
+  app.post("/api/billing/portal", { preHandler: requireAuth }, async (req, reply) => {
+    if (req.user!.role !== "dono") {
+      return reply.code(403).send({ error: "sem_permissao" });
+    }
+    if (!billing.configured) {
+      return reply.code(503).send({ error: "cobranca_nao_configurada" });
+    }
+    const company = store.companyById(req.user!.companyId)!;
+    if (!company.stripeCustomerId) {
+      return reply.code(409).send({ error: "sem_assinatura_stripe" });
+    }
+    try {
+      const session = await billing.createPortalSession({
+        stripeCustomerId: company.stripeCustomerId,
+        returnUrl: `${baseUrl()}/`,
+      });
+      reply.send({ url: session.url });
+    } catch (err) {
+      billingError(reply, err);
+    }
+  });
+
+  // Webhook do Stripe: precisa do corpo CRU para conferir a assinatura,
+  // por isso vive num escopo próprio com parser de JSON como texto.
+  app.register(async (scope) => {
+    scope.addContentTypeParser(
+      "application/json",
+      { parseAs: "string" },
+      (_req, body, done) => done(null, body),
+    );
+    scope.post("/api/billing/webhook", async (req, reply) => {
+      const payload = typeof req.body === "string" ? req.body : "";
+      let event;
+      try {
+        event = billing.constructEvent(
+          payload,
+          req.headers["stripe-signature"] as string | undefined,
+        );
+      } catch {
+        return reply.code(400).send({ error: "assinatura_invalida" });
+      }
+      if (store.hasProcessedStripeEvent(event.id)) {
+        return reply.send({ received: true, duplicate: true });
+      }
+      handleStripeEvent(store, billing, event);
+      store.markStripeEventProcessed(event.id);
+      reply.send({ received: true });
+    });
+  });
+
+  return { app, store, billing };
+}
+
+// ------------------------------------------------------------ boot
+
+const isMain =
+  process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+
+if (isMain) {
+  const { app } = buildApp();
+  const port = Number(process.env.PORT ?? 3000);
+  app
+    .listen({ port, host: "0.0.0.0" })
+    .then(() => {
+      console.log(`giro ouvindo em http://localhost:${port}`);
+    })
+    .catch((err) => {
+      console.error(err);
+      process.exit(1);
+    });
+}

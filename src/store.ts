@@ -1,0 +1,1659 @@
+// Giro — camada de dados (store).
+//
+// TODAS as entidades pertencem a uma empresa (companyId) e TODAS as
+// consultas filtram pela empresa: esse é o isolamento multi-tenant do
+// produto. Nenhum método de leitura/escrita aceita operar sem companyId,
+// e buscar um registro de outra empresa equivale a "não encontrado".
+//
+// A store é em memória nesta fase, isolada nesta classe para ser trocada
+// por PostgreSQL sem mudar as rotas.
+
+import { randomUUID } from "node:crypto";
+import { hashPassword, verifyPassword, newSessionToken } from "./auth.js";
+
+export type Role = "dono" | "funcionario";
+export type ContactType = "cliente" | "fornecedor";
+export type MovementType = "entrada" | "saida";
+
+// ------------------------------------------------------------ Fase 3: planos
+
+export type PlanId = "gratis" | "essencial" | "pro";
+export type SubscriptionStatus = "ativa" | "inadimplente" | "cancelada";
+
+export interface PlanLimits {
+  /** null = ilimitado. */
+  products: number | null;
+  salesOrdersPerMonth: number | null;
+  users: number | null;
+}
+
+export interface PlanDef {
+  id: PlanId;
+  name: string;
+  /** Preço de demonstração (modo teste do Stripe), em centavos/mês. */
+  priceCents: number;
+  limits: PlanLimits;
+}
+
+export const PLANS: Record<PlanId, PlanDef> = {
+  gratis: {
+    id: "gratis",
+    name: "Grátis",
+    priceCents: 0,
+    limits: { products: 30, salesOrdersPerMonth: 50, users: 1 },
+  },
+  essencial: {
+    id: "essencial",
+    name: "Essencial",
+    priceCents: 4900,
+    limits: { products: 500, salesOrdersPerMonth: 500, users: 3 },
+  },
+  pro: {
+    id: "pro",
+    name: "Pro",
+    priceCents: 11900,
+    limits: { products: null, salesOrdersPerMonth: null, users: 10 },
+  },
+};
+
+export const PLAN_LIST: PlanDef[] = [PLANS.gratis, PLANS.essencial, PLANS.pro];
+
+export function isPlanId(v: unknown): v is PlanId {
+  return v === "gratis" || v === "essencial" || v === "pro";
+}
+
+export interface Company {
+  id: string;
+  name: string;
+  createdAt: string;
+  /** Plano atual da assinatura (Fase 3). Empresa nova nasce no Grátis. */
+  plan: PlanId;
+  subscriptionStatus: SubscriptionStatus;
+  stripeCustomerId: string | null;
+  stripeSubscriptionId: string | null;
+}
+
+export interface User {
+  id: string;
+  companyId: string;
+  name: string;
+  email: string;
+  role: Role;
+  createdAt: string;
+}
+
+interface UserRecord extends User {
+  passwordHash: string;
+}
+
+export interface Product {
+  id: string;
+  companyId: string;
+  name: string;
+  sku: string;
+  unit: string;
+  costCents: number;
+  priceCents: number;
+  minStock: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Contact {
+  id: string;
+  companyId: string;
+  name: string;
+  type: ContactType;
+  email: string;
+  phone: string;
+  document: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Movement {
+  id: string;
+  companyId: string;
+  productId: string;
+  type: MovementType;
+  quantity: number;
+  reason: string;
+  userId: string;
+  createdAt: string;
+}
+
+// ------------------------------------------------------------ Fase 2
+
+export type PaymentMethod = "pix" | "boleto" | "cartao" | "dinheiro";
+export const PAYMENT_METHODS: PaymentMethod[] = [
+  "pix",
+  "boleto",
+  "cartao",
+  "dinheiro",
+];
+
+export type SalesOrderStatus = "aberto" | "atendido" | "cancelado";
+export type PurchaseOrderStatus = "aberto" | "recebido" | "cancelado";
+export type BillKind = "receber" | "pagar";
+export type BillStatus = "aberta" | "parcial" | "vencida" | "baixada";
+export type BillFilter = "todas" | "abertas" | "vencidas" | "baixadas";
+
+/** Item de pedido: nome, SKU e valor unitário são snapshot do produto. */
+export interface OrderItem {
+  productId: string;
+  productName: string;
+  sku: string;
+  quantity: number;
+  /** Preço de venda (pedido de venda) ou custo (pedido de compra), em centavos. */
+  unitValueCents: number;
+}
+
+export interface SalesOrder {
+  id: string;
+  companyId: string;
+  number: number;
+  contactId: string;
+  contactName: string;
+  items: OrderItem[];
+  subtotalCents: number;
+  discountCents: number;
+  totalCents: number;
+  status: SalesOrderStatus;
+  dueDate: string; // vencimento da conta a receber (AAAA-MM-DD)
+  paymentMethod: PaymentMethod;
+  category: string;
+  billId: string | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  attendedAt: string | null;
+}
+
+export interface PurchaseOrder {
+  id: string;
+  companyId: string;
+  number: number;
+  contactId: string;
+  contactName: string;
+  items: OrderItem[];
+  totalCents: number;
+  status: PurchaseOrderStatus;
+  dueDate: string; // vencimento da conta a pagar (AAAA-MM-DD)
+  paymentMethod: PaymentMethod;
+  category: string;
+  billId: string | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  receivedAt: string | null;
+}
+
+export interface BillPayment {
+  id: string;
+  amountCents: number;
+  date: string; // AAAA-MM-DD
+  paymentMethod: PaymentMethod;
+  userId: string;
+  createdAt: string;
+}
+
+/** Conta a receber ou a pagar. Nasce de um pedido ou de lançamento manual. */
+export interface Bill {
+  id: string;
+  companyId: string;
+  kind: BillKind;
+  description: string;
+  contactId: string | null;
+  contactName: string;
+  category: string;
+  amountCents: number;
+  dueDate: string; // AAAA-MM-DD
+  paymentMethod: PaymentMethod;
+  originType: "venda" | "compra" | "manual";
+  originId: string | null;
+  /** Conta de pedido cancelado: some das listas, do fluxo e do dashboard. */
+  cancelled: boolean;
+  payments: BillPayment[];
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Conta com os valores derivados: quanto já foi baixado, restante e situação. */
+export interface BillView extends Bill {
+  paidCents: number;
+  remainingCents: number;
+  status: BillStatus;
+}
+
+export interface OrderItemInput {
+  productId: string;
+  quantity: number;
+  /** Se omitido, usa o preço/custo atual do produto como snapshot. */
+  unitValueCents?: number;
+}
+
+// ------------------------------------------------------------ Fase 4: relatórios
+
+/** Linha do relatório financeiro agrupada por situação da conta. */
+export interface ReportStatusRow {
+  status: BillStatus;
+  count: number;
+  amountCents: number;
+  remainingCents: number;
+}
+
+/** Linha do relatório de estoque: saldo atual e valores do produto. */
+export interface StockPosition {
+  productId: string;
+  productName: string;
+  sku: string;
+  unit: string;
+  balance: number;
+  minStock: number;
+  costValueCents: number;
+  priceValueCents: number;
+}
+
+const DEFAULT_CATEGORIES = [
+  "Vendas",
+  "Serviços",
+  "Fornecedores",
+  "Aluguel",
+  "Impostos",
+  "Folha de pagamento",
+  "Utilidades",
+  "Outros",
+];
+
+/** Data de hoje no fuso local, como AAAA-MM-DD (comparável como texto). */
+export function todayStr(): string {
+  const d = new Date();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${mm}-${dd}`;
+}
+
+export type Result<T> =
+  | { ok: true; value: T }
+  | { ok: false; error: string; status: number };
+
+const fail = (error: string, status: number): Result<never> => ({
+  ok: false,
+  error,
+  status,
+});
+
+function now(): string {
+  return new Date().toISOString();
+}
+
+function publicUser(u: UserRecord): User {
+  const { passwordHash: _omit, ...rest } = u;
+  return rest;
+}
+
+export class GiroStore {
+  private companies = new Map<string, Company>();
+  private users = new Map<string, UserRecord>();
+  private userIdByEmail = new Map<string, string>(); // e-mail é único global (login)
+  private sessions = new Map<string, string>(); // token -> userId
+  private products = new Map<string, Product>();
+  private contacts = new Map<string, Contact>();
+  private movements: Movement[] = [];
+  private salesOrders = new Map<string, SalesOrder>();
+  private purchaseOrders = new Map<string, PurchaseOrder>();
+  private bills = new Map<string, Bill>();
+  private orderSeq = new Map<string, number>(); // `${companyId}:venda|compra` -> último número
+  private stripeEvents = new Set<string>(); // ids de eventos do Stripe já processados (idempotência)
+
+  // ------------------------------------------------------------ contas
+
+  registerCompany(input: {
+    companyName: string;
+    ownerName: string;
+    email: string;
+    password: string;
+  }): Result<{ company: Company; user: User; token: string }> {
+    const email = input.email.trim().toLowerCase();
+    if (this.userIdByEmail.has(email)) {
+      return fail("email_em_uso", 409);
+    }
+    const company: Company = {
+      id: randomUUID(),
+      name: input.companyName.trim(),
+      createdAt: now(),
+      plan: "gratis",
+      subscriptionStatus: "ativa",
+      stripeCustomerId: null,
+      stripeSubscriptionId: null,
+    };
+    const user: UserRecord = {
+      id: randomUUID(),
+      companyId: company.id,
+      name: input.ownerName.trim(),
+      email,
+      role: "dono",
+      passwordHash: hashPassword(input.password),
+      createdAt: now(),
+    };
+    this.companies.set(company.id, company);
+    this.users.set(user.id, user);
+    this.userIdByEmail.set(email, user.id);
+    const token = this.openSession(user.id);
+    return { ok: true, value: { company, user: publicUser(user), token } };
+  }
+
+  login(email: string, password: string): Result<{ company: Company; user: User; token: string }> {
+    const userId = this.userIdByEmail.get(email.trim().toLowerCase());
+    const user = userId ? this.users.get(userId) : undefined;
+    if (!user || !verifyPassword(password, user.passwordHash)) {
+      return fail("credenciais_invalidas", 401);
+    }
+    const company = this.companies.get(user.companyId)!;
+    const token = this.openSession(user.id);
+    return { ok: true, value: { company, user: publicUser(user), token } };
+  }
+
+  private openSession(userId: string): string {
+    const token = newSessionToken();
+    this.sessions.set(token, userId);
+    return token;
+  }
+
+  logout(token: string): void {
+    this.sessions.delete(token);
+  }
+
+  userForToken(token: string | undefined): User | null {
+    if (!token) return null;
+    const userId = this.sessions.get(token);
+    const user = userId ? this.users.get(userId) : undefined;
+    return user ? publicUser(user) : null;
+  }
+
+  companyById(id: string): Company | null {
+    return this.companies.get(id) ?? null;
+  }
+
+  // ------------------------------------------------------------ planos: guardas
+
+  /**
+   * Empresa inadimplente não cria registros novos (402
+   * assinatura_inadimplente); a leitura e as baixas/transições de
+   * registros existentes seguem liberadas. Retorna o erro ou null.
+   */
+  private creationBlock(companyId: string): Result<never> | null {
+    const company = this.companies.get(companyId);
+    if (company?.subscriptionStatus === "inadimplente") {
+      return fail("assinatura_inadimplente", 402);
+    }
+    return null;
+  }
+
+  private planDefOf(companyId: string): PlanDef {
+    const company = this.companies.get(companyId);
+    return PLANS[company?.plan ?? "gratis"];
+  }
+
+  // ------------------------------------------------------------ usuários da empresa
+
+  listUsers(companyId: string): User[] {
+    return [...this.users.values()]
+      .filter((u) => u.companyId === companyId)
+      .map(publicUser);
+  }
+
+  createEmployee(
+    companyId: string,
+    input: { name: string; email: string; password: string },
+  ): Result<User> {
+    const blocked = this.creationBlock(companyId);
+    if (blocked) return blocked;
+    const limit = this.planDefOf(companyId).limits.users;
+    if (limit !== null && this.listUsers(companyId).length >= limit) {
+      return fail("plano_limite", 402);
+    }
+    const email = input.email.trim().toLowerCase();
+    if (this.userIdByEmail.has(email)) {
+      return fail("email_em_uso", 409);
+    }
+    const user: UserRecord = {
+      id: randomUUID(),
+      companyId,
+      name: input.name.trim(),
+      email,
+      role: "funcionario",
+      passwordHash: hashPassword(input.password),
+      createdAt: now(),
+    };
+    this.users.set(user.id, user);
+    this.userIdByEmail.set(email, user.id);
+    return { ok: true, value: publicUser(user) };
+  }
+
+  // ------------------------------------------------------------ produtos
+
+  listProducts(companyId: string, search = ""): Product[] {
+    const q = search.trim().toLowerCase();
+    return [...this.products.values()]
+      .filter((p) => p.companyId === companyId)
+      .filter(
+        (p) =>
+          !q ||
+          p.name.toLowerCase().includes(q) ||
+          p.sku.toLowerCase().includes(q),
+      )
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  getProduct(companyId: string, id: string): Product | null {
+    const p = this.products.get(id);
+    return p && p.companyId === companyId ? p : null;
+  }
+
+  createProduct(
+    companyId: string,
+    input: Omit<Product, "id" | "companyId" | "createdAt" | "updatedAt">,
+  ): Result<Product> {
+    const blocked = this.creationBlock(companyId);
+    if (blocked) return blocked;
+    const limit = this.planDefOf(companyId).limits.products;
+    if (limit !== null && this.listProducts(companyId).length >= limit) {
+      return fail("plano_limite", 402);
+    }
+    const sku = input.sku.trim();
+    const clash = [...this.products.values()].some(
+      (p) => p.companyId === companyId && p.sku.toLowerCase() === sku.toLowerCase(),
+    );
+    if (clash) return fail("sku_duplicado", 409);
+    const product: Product = {
+      ...input,
+      sku,
+      name: input.name.trim(),
+      id: randomUUID(),
+      companyId,
+      createdAt: now(),
+      updatedAt: now(),
+    };
+    this.products.set(product.id, product);
+    return { ok: true, value: product };
+  }
+
+  updateProduct(
+    companyId: string,
+    id: string,
+    input: Omit<Product, "id" | "companyId" | "createdAt" | "updatedAt">,
+  ): Result<Product> {
+    const existing = this.getProduct(companyId, id);
+    if (!existing) return fail("nao_encontrado", 404);
+    const sku = input.sku.trim();
+    const clash = [...this.products.values()].some(
+      (p) =>
+        p.companyId === companyId &&
+        p.id !== id &&
+        p.sku.toLowerCase() === sku.toLowerCase(),
+    );
+    if (clash) return fail("sku_duplicado", 409);
+    const updated: Product = {
+      ...existing,
+      ...input,
+      sku,
+      name: input.name.trim(),
+      updatedAt: now(),
+    };
+    this.products.set(id, updated);
+    return { ok: true, value: updated };
+  }
+
+  deleteProduct(companyId: string, id: string): Result<{ id: string }> {
+    if (!this.getProduct(companyId, id)) return fail("nao_encontrado", 404);
+    this.products.delete(id);
+    this.movements = this.movements.filter(
+      (m) => !(m.companyId === companyId && m.productId === id),
+    );
+    return { ok: true, value: { id } };
+  }
+
+  // ------------------------------------------------------------ contatos
+
+  listContacts(companyId: string, type?: ContactType): Contact[] {
+    return [...this.contacts.values()]
+      .filter((c) => c.companyId === companyId)
+      .filter((c) => !type || c.type === type)
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  getContact(companyId: string, id: string): Contact | null {
+    const c = this.contacts.get(id);
+    return c && c.companyId === companyId ? c : null;
+  }
+
+  createContact(
+    companyId: string,
+    input: Omit<Contact, "id" | "companyId" | "createdAt" | "updatedAt">,
+  ): Result<Contact> {
+    const blocked = this.creationBlock(companyId);
+    if (blocked) return blocked;
+    const contact: Contact = {
+      ...input,
+      name: input.name.trim(),
+      id: randomUUID(),
+      companyId,
+      createdAt: now(),
+      updatedAt: now(),
+    };
+    this.contacts.set(contact.id, contact);
+    return { ok: true, value: contact };
+  }
+
+  updateContact(
+    companyId: string,
+    id: string,
+    input: Omit<Contact, "id" | "companyId" | "createdAt" | "updatedAt">,
+  ): Result<Contact> {
+    const existing = this.getContact(companyId, id);
+    if (!existing) return fail("nao_encontrado", 404);
+    const updated: Contact = {
+      ...existing,
+      ...input,
+      name: input.name.trim(),
+      updatedAt: now(),
+    };
+    this.contacts.set(id, updated);
+    return { ok: true, value: updated };
+  }
+
+  deleteContact(companyId: string, id: string): Result<{ id: string }> {
+    if (!this.getContact(companyId, id)) return fail("nao_encontrado", 404);
+    this.contacts.delete(id);
+    return { ok: true, value: { id } };
+  }
+
+  // ------------------------------------------------------------ estoque
+
+  /** Saldo = soma das entradas − soma das saídas, sempre da própria empresa. */
+  balanceOf(companyId: string, productId: string): number {
+    let balance = 0;
+    for (const m of this.movements) {
+      if (m.companyId !== companyId || m.productId !== productId) continue;
+      balance += m.type === "entrada" ? m.quantity : -m.quantity;
+    }
+    return balance;
+  }
+
+  /** Registra a movimentação sem validar saldo (uso interno dos pedidos). */
+  private addMovement(
+    companyId: string,
+    userId: string,
+    input: { productId: string; type: MovementType; quantity: number; reason: string },
+  ): Movement {
+    const movement: Movement = {
+      id: randomUUID(),
+      companyId,
+      productId: input.productId,
+      type: input.type,
+      quantity: input.quantity,
+      reason: input.reason.trim(),
+      userId,
+      createdAt: now(),
+    };
+    this.movements.push(movement);
+    return movement;
+  }
+
+  createMovement(
+    companyId: string,
+    userId: string,
+    input: { productId: string; type: MovementType; quantity: number; reason: string },
+  ): Result<{ movement: Movement; balance: number }> {
+    const blocked = this.creationBlock(companyId);
+    if (blocked) return blocked;
+    if (!this.getProduct(companyId, input.productId)) {
+      return fail("nao_encontrado", 404);
+    }
+    const balance = this.balanceOf(companyId, input.productId);
+    if (input.type === "saida" && input.quantity > balance) {
+      return fail("estoque_insuficiente", 422);
+    }
+    const movement = this.addMovement(companyId, userId, input);
+    return {
+      ok: true,
+      value: { movement, balance: this.balanceOf(companyId, input.productId) },
+    };
+  }
+
+  listMovements(companyId: string, productId?: string): Movement[] {
+    return this.movements
+      .filter((m) => m.companyId === companyId)
+      .filter((m) => !productId || m.productId === productId)
+      .slice()
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  /** Saldos de todos os produtos da empresa, com o produto junto. */
+  balances(companyId: string): { product: Product; balance: number }[] {
+    return this.listProducts(companyId).map((product) => ({
+      product,
+      balance: this.balanceOf(companyId, product.id),
+    }));
+  }
+
+  /** Alertas: saldo menor ou igual ao estoque mínimo configurado. */
+  lowStockAlerts(companyId: string): { product: Product; balance: number }[] {
+    return this.balances(companyId).filter(
+      ({ product, balance }) => balance <= product.minStock,
+    );
+  }
+
+  // ------------------------------------------------------------ pedidos (base)
+
+  private nextOrderNumber(companyId: string, kind: "venda" | "compra"): number {
+    const key = `${companyId}:${kind}`;
+    const next = (this.orderSeq.get(key) ?? 0) + 1;
+    this.orderSeq.set(key, next);
+    return next;
+  }
+
+  /**
+   * Resolve os itens do pedido contra os produtos da empresa, gravando o
+   * snapshot de nome/SKU/valor. Sem valor informado, usa o preço de venda
+   * (venda) ou o custo (compra) atual do produto.
+   */
+  private resolveItems(
+    companyId: string,
+    items: OrderItemInput[],
+    kind: "venda" | "compra",
+  ): Result<OrderItem[]> {
+    if (!items.length) return fail("pedido_vazio", 422);
+    const resolved: OrderItem[] = [];
+    for (const item of items) {
+      const product = this.getProduct(companyId, item.productId);
+      if (!product) return fail("nao_encontrado", 404);
+      resolved.push({
+        productId: product.id,
+        productName: product.name,
+        sku: product.sku,
+        quantity: item.quantity,
+        unitValueCents:
+          item.unitValueCents ??
+          (kind === "venda" ? product.priceCents : product.costCents),
+      });
+    }
+    return { ok: true, value: resolved };
+  }
+
+  /** Soma a quantidade por produto (o mesmo produto pode repetir em linhas). */
+  private totalsByProduct(items: OrderItem[]): Map<string, number> {
+    const totals = new Map<string, number>();
+    for (const item of items) {
+      totals.set(item.productId, (totals.get(item.productId) ?? 0) + item.quantity);
+    }
+    return totals;
+  }
+
+  /** Verdadeiro se TODOS os itens têm saldo para a saída (nada é baixado). */
+  private hasStockFor(companyId: string, items: OrderItem[]): boolean {
+    for (const [productId, qty] of this.totalsByProduct(items)) {
+      if (this.balanceOf(companyId, productId) < qty) return false;
+    }
+    return true;
+  }
+
+  private applyMovements(
+    companyId: string,
+    userId: string,
+    items: OrderItem[],
+    type: MovementType,
+    reason: string,
+  ): void {
+    for (const item of items) {
+      this.addMovement(companyId, userId, {
+        productId: item.productId,
+        type,
+        quantity: item.quantity,
+        reason,
+      });
+    }
+  }
+
+  // ------------------------------------------------------------ pedidos de venda
+
+  createSalesOrder(
+    companyId: string,
+    userId: string,
+    input: {
+      contactId: string;
+      items: OrderItemInput[];
+      discountCents?: number;
+      dueDate: string;
+      paymentMethod: PaymentMethod;
+      category?: string;
+    },
+  ): Result<SalesOrder> {
+    const blocked = this.creationBlock(companyId);
+    if (blocked) return blocked;
+    const limit = this.planDefOf(companyId).limits.salesOrdersPerMonth;
+    if (limit !== null && this.salesOrdersThisMonth(companyId) >= limit) {
+      return fail("plano_limite", 402);
+    }
+    const contact = this.getContact(companyId, input.contactId);
+    if (!contact) return fail("nao_encontrado", 404);
+    if (contact.type !== "cliente") return fail("tipo_contato_invalido", 422);
+    const items = this.resolveItems(companyId, input.items, "venda");
+    if (!items.ok) return items;
+    const subtotalCents = items.value.reduce(
+      (sum, i) => sum + i.quantity * i.unitValueCents,
+      0,
+    );
+    const discountCents = input.discountCents ?? 0;
+    const totalCents = subtotalCents - discountCents;
+    if (discountCents < 0 || totalCents <= 0) {
+      return fail("desconto_invalido", 422);
+    }
+    const order: SalesOrder = {
+      id: randomUUID(),
+      companyId,
+      number: this.nextOrderNumber(companyId, "venda"),
+      contactId: contact.id,
+      contactName: contact.name,
+      items: items.value,
+      subtotalCents,
+      discountCents,
+      totalCents,
+      status: "aberto",
+      dueDate: input.dueDate,
+      paymentMethod: input.paymentMethod,
+      category: (input.category ?? "").trim() || "Vendas",
+      billId: null,
+      createdBy: userId,
+      createdAt: now(),
+      updatedAt: now(),
+      attendedAt: null,
+    };
+    this.salesOrders.set(order.id, order);
+    return { ok: true, value: order };
+  }
+
+  listSalesOrders(companyId: string): SalesOrder[] {
+    return [...this.salesOrders.values()]
+      .filter((o) => o.companyId === companyId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  getSalesOrder(companyId: string, id: string): SalesOrder | null {
+    const o = this.salesOrders.get(id);
+    return o && o.companyId === companyId ? o : null;
+  }
+
+  /**
+   * Atender = baixar o estoque de todos os itens (atômico: se faltar saldo
+   * de qualquer item, nada é baixado) e gerar a conta a receber.
+   * Com `paidNow`, a conta já nasce baixada.
+   */
+  attendSalesOrder(
+    companyId: string,
+    userId: string,
+    id: string,
+    opts: { paidNow?: boolean; paymentDate?: string; paymentMethod?: PaymentMethod } = {},
+  ): Result<{ order: SalesOrder; bill: BillView }> {
+    const order = this.getSalesOrder(companyId, id);
+    if (!order) return fail("nao_encontrado", 404);
+    if (order.status !== "aberto") return fail("transicao_invalida", 422);
+    if (!this.hasStockFor(companyId, order.items)) {
+      return fail("estoque_insuficiente", 422);
+    }
+    this.applyMovements(
+      companyId,
+      userId,
+      order.items,
+      "saida",
+      `Venda nº ${order.number}`,
+    );
+    const bill = this.insertBill(companyId, userId, {
+      kind: "receber",
+      description: `Venda nº ${order.number} — ${order.contactName}`,
+      contactId: order.contactId,
+      contactName: order.contactName,
+      category: order.category,
+      amountCents: order.totalCents,
+      dueDate: order.dueDate,
+      paymentMethod: order.paymentMethod,
+      originType: "venda",
+      originId: order.id,
+    });
+    if (opts.paidNow) {
+      bill.payments.push({
+        id: randomUUID(),
+        amountCents: bill.amountCents,
+        date: opts.paymentDate ?? todayStr(),
+        paymentMethod: opts.paymentMethod ?? order.paymentMethod,
+        userId,
+        createdAt: now(),
+      });
+      bill.updatedAt = now();
+    }
+    order.status = "atendido";
+    order.billId = bill.id;
+    order.attendedAt = now();
+    order.updatedAt = now();
+    return { ok: true, value: { order, bill: this.billView(bill) } };
+  }
+
+  /**
+   * Cancelar pedido aberto só muda a situação. Cancelar pedido atendido
+   * estorna o estoque e cancela a conta a receber — mas só se a conta
+   * ainda não tiver nenhuma baixa.
+   */
+  cancelSalesOrder(
+    companyId: string,
+    userId: string,
+    id: string,
+  ): Result<SalesOrder> {
+    const order = this.getSalesOrder(companyId, id);
+    if (!order) return fail("nao_encontrado", 404);
+    if (order.status === "cancelado") return fail("transicao_invalida", 422);
+    if (order.status === "atendido") {
+      const bill = order.billId ? this.bills.get(order.billId) : undefined;
+      if (bill && this.paidOf(bill) > 0) {
+        return fail("conta_com_baixa", 422);
+      }
+      if (bill) {
+        bill.cancelled = true;
+        bill.updatedAt = now();
+      }
+      this.applyMovements(
+        companyId,
+        userId,
+        order.items,
+        "entrada",
+        `Estorno da venda nº ${order.number}`,
+      );
+    }
+    order.status = "cancelado";
+    order.updatedAt = now();
+    return { ok: true, value: order };
+  }
+
+  // ------------------------------------------------------------ pedidos de compra
+
+  createPurchaseOrder(
+    companyId: string,
+    userId: string,
+    input: {
+      contactId: string;
+      items: OrderItemInput[];
+      dueDate: string;
+      paymentMethod: PaymentMethod;
+      category?: string;
+    },
+  ): Result<PurchaseOrder> {
+    const blocked = this.creationBlock(companyId);
+    if (blocked) return blocked;
+    const contact = this.getContact(companyId, input.contactId);
+    if (!contact) return fail("nao_encontrado", 404);
+    if (contact.type !== "fornecedor") return fail("tipo_contato_invalido", 422);
+    const items = this.resolveItems(companyId, input.items, "compra");
+    if (!items.ok) return items;
+    const totalCents = items.value.reduce(
+      (sum, i) => sum + i.quantity * i.unitValueCents,
+      0,
+    );
+    if (totalCents <= 0) return fail("pedido_vazio", 422);
+    const order: PurchaseOrder = {
+      id: randomUUID(),
+      companyId,
+      number: this.nextOrderNumber(companyId, "compra"),
+      contactId: contact.id,
+      contactName: contact.name,
+      items: items.value,
+      totalCents,
+      status: "aberto",
+      dueDate: input.dueDate,
+      paymentMethod: input.paymentMethod,
+      category: (input.category ?? "").trim() || "Fornecedores",
+      billId: null,
+      createdBy: userId,
+      createdAt: now(),
+      updatedAt: now(),
+      receivedAt: null,
+    };
+    this.purchaseOrders.set(order.id, order);
+    return { ok: true, value: order };
+  }
+
+  listPurchaseOrders(companyId: string): PurchaseOrder[] {
+    return [...this.purchaseOrders.values()]
+      .filter((o) => o.companyId === companyId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  getPurchaseOrder(companyId: string, id: string): PurchaseOrder | null {
+    const o = this.purchaseOrders.get(id);
+    return o && o.companyId === companyId ? o : null;
+  }
+
+  /** Receber = entrada de estoque de todos os itens + conta a pagar. */
+  receivePurchaseOrder(
+    companyId: string,
+    userId: string,
+    id: string,
+    opts: { paidNow?: boolean; paymentDate?: string; paymentMethod?: PaymentMethod } = {},
+  ): Result<{ order: PurchaseOrder; bill: BillView }> {
+    const order = this.getPurchaseOrder(companyId, id);
+    if (!order) return fail("nao_encontrado", 404);
+    if (order.status !== "aberto") return fail("transicao_invalida", 422);
+    this.applyMovements(
+      companyId,
+      userId,
+      order.items,
+      "entrada",
+      `Compra nº ${order.number}`,
+    );
+    const bill = this.insertBill(companyId, userId, {
+      kind: "pagar",
+      description: `Compra nº ${order.number} — ${order.contactName}`,
+      contactId: order.contactId,
+      contactName: order.contactName,
+      category: order.category,
+      amountCents: order.totalCents,
+      dueDate: order.dueDate,
+      paymentMethod: order.paymentMethod,
+      originType: "compra",
+      originId: order.id,
+    });
+    if (opts.paidNow) {
+      bill.payments.push({
+        id: randomUUID(),
+        amountCents: bill.amountCents,
+        date: opts.paymentDate ?? todayStr(),
+        paymentMethod: opts.paymentMethod ?? order.paymentMethod,
+        userId,
+        createdAt: now(),
+      });
+      bill.updatedAt = now();
+    }
+    order.status = "recebido";
+    order.billId = bill.id;
+    order.receivedAt = now();
+    order.updatedAt = now();
+    return { ok: true, value: { order, bill: this.billView(bill) } };
+  }
+
+  /**
+   * Cancelar compra recebida estorna o estoque (saída) e cancela a conta
+   * a pagar — só sem baixa na conta e com saldo para o estorno.
+   */
+  cancelPurchaseOrder(
+    companyId: string,
+    userId: string,
+    id: string,
+  ): Result<PurchaseOrder> {
+    const order = this.getPurchaseOrder(companyId, id);
+    if (!order) return fail("nao_encontrado", 404);
+    if (order.status === "cancelado") return fail("transicao_invalida", 422);
+    if (order.status === "recebido") {
+      const bill = order.billId ? this.bills.get(order.billId) : undefined;
+      if (bill && this.paidOf(bill) > 0) {
+        return fail("conta_com_baixa", 422);
+      }
+      if (!this.hasStockFor(companyId, order.items)) {
+        return fail("estoque_insuficiente", 422);
+      }
+      if (bill) {
+        bill.cancelled = true;
+        bill.updatedAt = now();
+      }
+      this.applyMovements(
+        companyId,
+        userId,
+        order.items,
+        "saida",
+        `Estorno da compra nº ${order.number}`,
+      );
+    }
+    order.status = "cancelado";
+    order.updatedAt = now();
+    return { ok: true, value: order };
+  }
+
+  // ------------------------------------------------------------ financeiro
+
+  private insertBill(
+    companyId: string,
+    userId: string,
+    input: {
+      kind: BillKind;
+      description: string;
+      contactId: string | null;
+      contactName: string;
+      category: string;
+      amountCents: number;
+      dueDate: string;
+      paymentMethod: PaymentMethod;
+      originType: Bill["originType"];
+      originId: string | null;
+    },
+  ): Bill {
+    const bill: Bill = {
+      ...input,
+      description: input.description.trim(),
+      category: input.category.trim() || "Outros",
+      id: randomUUID(),
+      companyId,
+      cancelled: false,
+      payments: [],
+      createdBy: userId,
+      createdAt: now(),
+      updatedAt: now(),
+    };
+    this.bills.set(bill.id, bill);
+    return bill;
+  }
+
+  /** Lançamento manual de conta a receber/pagar (ex.: aluguel, imposto). */
+  createBill(
+    companyId: string,
+    userId: string,
+    input: {
+      kind: BillKind;
+      description: string;
+      contactId?: string | null;
+      category?: string;
+      amountCents: number;
+      dueDate: string;
+      paymentMethod: PaymentMethod;
+    },
+  ): Result<BillView> {
+    const blocked = this.creationBlock(companyId);
+    if (blocked) return blocked;
+    let contactName = "";
+    if (input.contactId) {
+      const contact = this.getContact(companyId, input.contactId);
+      if (!contact) return fail("nao_encontrado", 404);
+      contactName = contact.name;
+    }
+    if (input.amountCents <= 0) return fail("valor_invalido", 422);
+    const bill = this.insertBill(companyId, userId, {
+      kind: input.kind,
+      description: input.description,
+      contactId: input.contactId ?? null,
+      contactName,
+      category: input.category ?? "",
+      amountCents: input.amountCents,
+      dueDate: input.dueDate,
+      paymentMethod: input.paymentMethod,
+      originType: "manual",
+      originId: null,
+    });
+    return { ok: true, value: this.billView(bill) };
+  }
+
+  private paidOf(bill: Bill): number {
+    return bill.payments.reduce((sum, p) => sum + p.amountCents, 0);
+  }
+
+  private billStatus(bill: Bill): BillStatus {
+    if (this.paidOf(bill) >= bill.amountCents) return "baixada";
+    if (bill.dueDate < todayStr()) return "vencida";
+    if (this.paidOf(bill) > 0) return "parcial";
+    return "aberta";
+  }
+
+  billView(bill: Bill): BillView {
+    const paidCents = this.paidOf(bill);
+    return {
+      ...bill,
+      payments: [...bill.payments],
+      paidCents,
+      remainingCents: bill.amountCents - paidCents,
+      status: this.billStatus(bill),
+    };
+  }
+
+  /** Conta ativa (não cancelada) da própria empresa; senão, null. */
+  getBill(companyId: string, id: string): Bill | null {
+    const b = this.bills.get(id);
+    return b && b.companyId === companyId && !b.cancelled ? b : null;
+  }
+
+  listBills(
+    companyId: string,
+    opts: { kind?: BillKind; filter?: BillFilter } = {},
+  ): BillView[] {
+    const filter = opts.filter ?? "todas";
+    return [...this.bills.values()]
+      .filter((b) => b.companyId === companyId && !b.cancelled)
+      .filter((b) => !opts.kind || b.kind === opts.kind)
+      .map((b) => this.billView(b))
+      .filter((v) => {
+        if (filter === "todas") return true;
+        if (filter === "abertas") return v.status === "aberta" || v.status === "parcial";
+        if (filter === "vencidas") return v.status === "vencida";
+        return v.status === "baixada";
+      })
+      .sort(
+        (a, b) =>
+          a.dueDate.localeCompare(b.dueDate) || a.createdAt.localeCompare(b.createdAt),
+      );
+  }
+
+  /** Baixa total ou parcial: nunca maior que o restante da conta. */
+  payBill(
+    companyId: string,
+    userId: string,
+    billId: string,
+    input: { amountCents: number; date?: string; paymentMethod: PaymentMethod },
+  ): Result<BillView> {
+    const bill = this.getBill(companyId, billId);
+    if (!bill) return fail("nao_encontrado", 404);
+    const remaining = bill.amountCents - this.paidOf(bill);
+    if (input.amountCents <= 0 || input.amountCents > remaining) {
+      return fail("valor_baixa_invalido", 422);
+    }
+    bill.payments.push({
+      id: randomUUID(),
+      amountCents: input.amountCents,
+      date: input.date ?? todayStr(),
+      paymentMethod: input.paymentMethod,
+      userId,
+      createdAt: now(),
+    });
+    bill.updatedAt = now();
+    return { ok: true, value: this.billView(bill) };
+  }
+
+  /** Categorias sugeridas: lista padrão + as já usadas pela empresa. */
+  listCategories(companyId: string): string[] {
+    const used = new Set<string>(DEFAULT_CATEGORIES);
+    for (const b of this.bills.values()) {
+      if (b.companyId === companyId && !b.cancelled) used.add(b.category);
+    }
+    for (const o of this.salesOrders.values()) {
+      if (o.companyId === companyId) used.add(o.category);
+    }
+    for (const o of this.purchaseOrders.values()) {
+      if (o.companyId === companyId) used.add(o.category);
+    }
+    return [...used].sort((a, b) => a.localeCompare(b));
+  }
+
+  /**
+   * Fluxo de caixa do período [from, to] (padrão: mês atual).
+   * Realizado = baixas com data no período. Projetado = realizado +
+   * restante das contas com vencimento no período.
+   */
+  cashFlow(companyId: string, from?: string, to?: string): {
+    from: string;
+    to: string;
+    entradasRealizadasCents: number;
+    saidasRealizadasCents: number;
+    saldoRealizadoCents: number;
+    aReceberCents: number;
+    aPagarCents: number;
+    saldoProjetadoCents: number;
+  } {
+    const hoje = todayStr();
+    const start = from ?? `${hoje.slice(0, 7)}-01`;
+    const [ano, mes] = start.split("-").map(Number);
+    const end =
+      to ?? `${hoje.slice(0, 7)}-${String(new Date(ano, mes, 0).getDate()).padStart(2, "0")}`;
+    let entradas = 0;
+    let saidas = 0;
+    let aReceber = 0;
+    let aPagar = 0;
+    for (const bill of this.bills.values()) {
+      if (bill.companyId !== companyId || bill.cancelled) continue;
+      for (const p of bill.payments) {
+        if (p.date < start || p.date > end) continue;
+        if (bill.kind === "receber") entradas += p.amountCents;
+        else saidas += p.amountCents;
+      }
+      const remaining = bill.amountCents - this.paidOf(bill);
+      if (remaining > 0 && bill.dueDate >= start && bill.dueDate <= end) {
+        if (bill.kind === "receber") aReceber += remaining;
+        else aPagar += remaining;
+      }
+    }
+    const saldoRealizadoCents = entradas - saidas;
+    return {
+      from: start,
+      to: end,
+      entradasRealizadasCents: entradas,
+      saidasRealizadasCents: saidas,
+      saldoRealizadoCents,
+      aReceberCents: aReceber,
+      aPagarCents: aPagar,
+      saldoProjetadoCents: saldoRealizadoCents + aReceber - aPagar,
+    };
+  }
+
+  // ------------------------------------------------------------ planos e cobrança (Fase 3)
+
+  /** Pedidos de venda criados no mês corrente (base do limite mensal). */
+  salesOrdersThisMonth(companyId: string): number {
+    const month = todayStr().slice(0, 7);
+    let count = 0;
+    for (const o of this.salesOrders.values()) {
+      if (o.companyId === companyId && o.createdAt.slice(0, 7) === month) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  /** Uso atual da empresa, para comparar com os limites do plano. */
+  billingUsage(companyId: string): {
+    products: number;
+    salesOrdersMonth: number;
+    users: number;
+  } {
+    return {
+      products: this.listProducts(companyId).length,
+      salesOrdersMonth: this.salesOrdersThisMonth(companyId),
+      users: this.listUsers(companyId).length,
+    };
+  }
+
+  companyByStripeCustomerId(customerId: string): Company | null {
+    if (!customerId) return null;
+    for (const company of this.companies.values()) {
+      if (company.stripeCustomerId === customerId) return company;
+    }
+    return null;
+  }
+
+  setStripeCustomerId(companyId: string, customerId: string): void {
+    const company = this.companies.get(companyId);
+    if (company) company.stripeCustomerId = customerId;
+  }
+
+  /** Aplica um pedaço do estado de assinatura (webhooks e checkout). */
+  updateBilling(
+    companyId: string,
+    patch: {
+      plan?: PlanId;
+      subscriptionStatus?: SubscriptionStatus;
+      stripeCustomerId?: string | null;
+      stripeSubscriptionId?: string | null;
+    },
+  ): Company | null {
+    const company = this.companies.get(companyId);
+    if (!company) return null;
+    if (patch.plan !== undefined) company.plan = patch.plan;
+    if (patch.subscriptionStatus !== undefined) {
+      company.subscriptionStatus = patch.subscriptionStatus;
+    }
+    if (patch.stripeCustomerId !== undefined) {
+      company.stripeCustomerId = patch.stripeCustomerId;
+    }
+    if (patch.stripeSubscriptionId !== undefined) {
+      company.stripeSubscriptionId = patch.stripeSubscriptionId;
+    }
+    return company;
+  }
+
+  /** Idempotência dos webhooks: cada evento do Stripe é aplicado 1 vez. */
+  hasProcessedStripeEvent(eventId: string): boolean {
+    return this.stripeEvents.has(eventId);
+  }
+
+  markStripeEventProcessed(eventId: string): void {
+    this.stripeEvents.add(eventId);
+  }
+
+  // ------------------------------------------------------------ relatórios (Fase 4)
+
+  /** Período [from, to] dos relatórios; padrão: mês corrente inteiro. */
+  reportPeriod(from?: string, to?: string): { from: string; to: string } {
+    const hoje = todayStr();
+    const start = from ?? `${hoje.slice(0, 7)}-01`;
+    const [ano, mes] = start.split("-").map(Number);
+    const end =
+      to ??
+      `${start.slice(0, 7)}-${String(new Date(ano, mes, 0).getDate()).padStart(2, "0")}`;
+    return { from: start, to: end };
+  }
+
+  /**
+   * Vendas do período: pedidos ATENDIDOS com atendimento no período.
+   * O total é o total dos pedidos (já com desconto); os agrupamentos por
+   * produto somam os itens (subtotal, sem ratear o desconto).
+   */
+  reportSales(
+    companyId: string,
+    from?: string,
+    to?: string,
+  ): {
+    from: string;
+    to: string;
+    totalCents: number;
+    subtotalCents: number;
+    discountCents: number;
+    ordersCount: number;
+    avgTicketCents: number;
+    byContact: {
+      contactId: string;
+      contactName: string;
+      ordersCount: number;
+      totalCents: number;
+    }[];
+    byProduct: {
+      productId: string;
+      productName: string;
+      sku: string;
+      quantity: number;
+      totalCents: number;
+    }[];
+  } {
+    const period = this.reportPeriod(from, to);
+    const orders = [...this.salesOrders.values()].filter(
+      (o) =>
+        o.companyId === companyId &&
+        o.status === "atendido" &&
+        o.attendedAt !== null &&
+        o.attendedAt.slice(0, 10) >= period.from &&
+        o.attendedAt.slice(0, 10) <= period.to,
+    );
+    const totalCents = orders.reduce((sum, o) => sum + o.totalCents, 0);
+    const subtotalCents = orders.reduce((sum, o) => sum + o.subtotalCents, 0);
+    const discountCents = orders.reduce((sum, o) => sum + o.discountCents, 0);
+    const contactMap = new Map<
+      string,
+      { contactId: string; contactName: string; ordersCount: number; totalCents: number }
+    >();
+    const productMap = new Map<
+      string,
+      { productId: string; productName: string; sku: string; quantity: number; totalCents: number }
+    >();
+    for (const order of orders) {
+      const c = contactMap.get(order.contactId) ?? {
+        contactId: order.contactId,
+        contactName: order.contactName,
+        ordersCount: 0,
+        totalCents: 0,
+      };
+      c.ordersCount += 1;
+      c.totalCents += order.totalCents;
+      contactMap.set(order.contactId, c);
+      for (const item of order.items) {
+        const p = productMap.get(item.productId) ?? {
+          productId: item.productId,
+          productName: item.productName,
+          sku: item.sku,
+          quantity: 0,
+          totalCents: 0,
+        };
+        p.quantity += item.quantity;
+        p.totalCents += item.quantity * item.unitValueCents;
+        productMap.set(item.productId, p);
+      }
+    }
+    return {
+      from: period.from,
+      to: period.to,
+      totalCents,
+      subtotalCents,
+      discountCents,
+      ordersCount: orders.length,
+      avgTicketCents: orders.length ? Math.round(totalCents / orders.length) : 0,
+      byContact: [...contactMap.values()].sort((a, b) => b.totalCents - a.totalCents),
+      byProduct: [...productMap.values()].sort((a, b) => b.totalCents - a.totalCents),
+    };
+  }
+
+  /**
+   * Financeiro: situação ATUAL de todas as contas ativas da empresa,
+   * agrupada por situação e por categoria (separando receber de pagar),
+   * mais os totais REALIZADOS no período (baixas com data no período).
+   */
+  reportFinance(
+    companyId: string,
+    from?: string,
+    to?: string,
+  ): {
+    from: string;
+    to: string;
+    receberByStatus: ReportStatusRow[];
+    pagarByStatus: ReportStatusRow[];
+    byCategory: {
+      category: string;
+      receberCount: number;
+      receberAmountCents: number;
+      receberPaidCents: number;
+      pagarCount: number;
+      pagarAmountCents: number;
+      pagarPaidCents: number;
+    }[];
+    realized: { recebidoCents: number; pagoCents: number; saldoCents: number };
+  } {
+    const period = this.reportPeriod(from, to);
+    const statusOrder: BillStatus[] = ["aberta", "parcial", "vencida", "baixada"];
+    const emptyRows = (): ReportStatusRow[] =>
+      statusOrder.map((status) => ({
+        status,
+        count: 0,
+        amountCents: 0,
+        remainingCents: 0,
+      }));
+    const byStatus: Record<BillKind, ReportStatusRow[]> = {
+      receber: emptyRows(),
+      pagar: emptyRows(),
+    };
+    type CatRow = {
+      category: string;
+      receberCount: number;
+      receberAmountCents: number;
+      receberPaidCents: number;
+      pagarCount: number;
+      pagarAmountCents: number;
+      pagarPaidCents: number;
+    };
+    const catMap = new Map<string, CatRow>();
+    let recebido = 0;
+    let pago = 0;
+    for (const bill of this.bills.values()) {
+      if (bill.companyId !== companyId || bill.cancelled) continue;
+      const view = this.billView(bill);
+      const row = byStatus[bill.kind].find((r) => r.status === view.status)!;
+      row.count += 1;
+      row.amountCents += bill.amountCents;
+      row.remainingCents += view.remainingCents;
+      let cat = catMap.get(bill.category);
+      if (!cat) {
+        cat = {
+          category: bill.category,
+          receberCount: 0,
+          receberAmountCents: 0,
+          receberPaidCents: 0,
+          pagarCount: 0,
+          pagarAmountCents: 0,
+          pagarPaidCents: 0,
+        };
+        catMap.set(bill.category, cat);
+      }
+      if (bill.kind === "receber") {
+        cat.receberCount += 1;
+        cat.receberAmountCents += bill.amountCents;
+        cat.receberPaidCents += view.paidCents;
+      } else {
+        cat.pagarCount += 1;
+        cat.pagarAmountCents += bill.amountCents;
+        cat.pagarPaidCents += view.paidCents;
+      }
+      for (const p of bill.payments) {
+        if (p.date < period.from || p.date > period.to) continue;
+        if (bill.kind === "receber") recebido += p.amountCents;
+        else pago += p.amountCents;
+      }
+    }
+    return {
+      from: period.from,
+      to: period.to,
+      receberByStatus: byStatus.receber,
+      pagarByStatus: byStatus.pagar,
+      byCategory: [...catMap.values()].sort((a, b) =>
+        a.category.localeCompare(b.category),
+      ),
+      realized: {
+        recebidoCents: recebido,
+        pagoCents: pago,
+        saldoCents: recebido - pago,
+      },
+    };
+  }
+
+  /**
+   * Estoque: posição atual de todos os produtos (saldo e valores a custo
+   * e a preço de venda) e os produtos parados — sem nenhuma saída no
+   * período (com a data da última saída, se já houve alguma).
+   */
+  reportStock(
+    companyId: string,
+    from?: string,
+    to?: string,
+  ): {
+    from: string;
+    to: string;
+    positions: StockPosition[];
+    totals: { balance: number; costValueCents: number; priceValueCents: number };
+    idle: (StockPosition & { lastExitDate: string | null })[];
+  } {
+    const period = this.reportPeriod(from, to);
+    const positions: StockPosition[] = this.balances(companyId).map(
+      ({ product, balance }) => ({
+        productId: product.id,
+        productName: product.name,
+        sku: product.sku,
+        unit: product.unit,
+        balance,
+        minStock: product.minStock,
+        costValueCents: balance * product.costCents,
+        priceValueCents: balance * product.priceCents,
+      }),
+    );
+    const totals = positions.reduce(
+      (acc, p) => ({
+        balance: acc.balance + p.balance,
+        costValueCents: acc.costValueCents + p.costValueCents,
+        priceValueCents: acc.priceValueCents + p.priceValueCents,
+      }),
+      { balance: 0, costValueCents: 0, priceValueCents: 0 },
+    );
+    const exitsInPeriod = new Set<string>();
+    const lastExit = new Map<string, string>();
+    for (const m of this.movements) {
+      if (m.companyId !== companyId || m.type !== "saida") continue;
+      const day = m.createdAt.slice(0, 10);
+      if (day >= period.from && day <= period.to) exitsInPeriod.add(m.productId);
+      const prev = lastExit.get(m.productId);
+      if (!prev || day > prev) lastExit.set(m.productId, day);
+    }
+    const idle = positions
+      .filter((p) => !exitsInPeriod.has(p.productId))
+      .map((p) => ({ ...p, lastExitDate: lastExit.get(p.productId) ?? null }));
+    return { from: period.from, to: period.to, positions, totals, idle };
+  }
+
+  /**
+   * DRE simplificado do período: receitas realizadas (baixas de contas a
+   * receber com data no período) menos despesas realizadas (baixas de
+   * contas a pagar), agrupadas pela categoria da conta.
+   */
+  reportDRE(
+    companyId: string,
+    from?: string,
+    to?: string,
+  ): {
+    from: string;
+    to: string;
+    receitas: { category: string; totalCents: number }[];
+    totalReceitasCents: number;
+    despesas: { category: string; totalCents: number }[];
+    totalDespesasCents: number;
+    resultadoCents: number;
+  } {
+    const period = this.reportPeriod(from, to);
+    const receitaMap = new Map<string, number>();
+    const despesaMap = new Map<string, number>();
+    for (const bill of this.bills.values()) {
+      if (bill.companyId !== companyId || bill.cancelled) continue;
+      const map = bill.kind === "receber" ? receitaMap : despesaMap;
+      for (const p of bill.payments) {
+        if (p.date < period.from || p.date > period.to) continue;
+        map.set(bill.category, (map.get(bill.category) ?? 0) + p.amountCents);
+      }
+    }
+    const toRows = (map: Map<string, number>) =>
+      [...map.entries()]
+        .map(([category, totalCents]) => ({ category, totalCents }))
+        .sort((a, b) => b.totalCents - a.totalCents);
+    const receitas = toRows(receitaMap);
+    const despesas = toRows(despesaMap);
+    const totalReceitasCents = receitas.reduce((s, r) => s + r.totalCents, 0);
+    const totalDespesasCents = despesas.reduce((s, r) => s + r.totalCents, 0);
+    return {
+      from: period.from,
+      to: period.to,
+      receitas,
+      totalReceitasCents,
+      despesas,
+      totalDespesasCents,
+      resultadoCents: totalReceitasCents - totalDespesasCents,
+    };
+  }
+
+  // ------------------------------------------------------------ dashboard
+
+  dashboard(companyId: string): {
+    vendasMesCents: number;
+    vendasMesCount: number;
+    aReceberAbertoCents: number;
+    aPagarAbertoCents: number;
+    vencidasCount: number;
+    vencidasCents: number;
+    produtosCount: number;
+    contatosCount: number;
+    alertasEstoque: { product: Product; balance: number }[];
+    ultimosPedidos: SalesOrder[];
+    ultimasCompras: PurchaseOrder[];
+  } {
+    const month = todayStr().slice(0, 7);
+    const vendas = [...this.salesOrders.values()].filter(
+      (o) =>
+        o.companyId === companyId &&
+        o.status === "atendido" &&
+        o.attendedAt !== null &&
+        o.attendedAt.slice(0, 7) === month,
+    );
+    let aReceber = 0;
+    let aPagar = 0;
+    let vencidasCount = 0;
+    let vencidasCents = 0;
+    for (const bill of this.bills.values()) {
+      if (bill.companyId !== companyId || bill.cancelled) continue;
+      const view = this.billView(bill);
+      if (view.status !== "baixada") {
+        if (bill.kind === "receber") aReceber += view.remainingCents;
+        else aPagar += view.remainingCents;
+      }
+      if (view.status === "vencida") {
+        vencidasCount += 1;
+        vencidasCents += view.remainingCents;
+      }
+    }
+    return {
+      vendasMesCents: vendas.reduce((sum, o) => sum + o.totalCents, 0),
+      vendasMesCount: vendas.length,
+      aReceberAbertoCents: aReceber,
+      aPagarAbertoCents: aPagar,
+      vencidasCount,
+      vencidasCents,
+      produtosCount: this.listProducts(companyId).length,
+      contatosCount: this.listContacts(companyId).length,
+      alertasEstoque: this.lowStockAlerts(companyId),
+      ultimosPedidos: this.listSalesOrders(companyId).slice(0, 5),
+      ultimasCompras: this.listPurchaseOrders(companyId).slice(0, 5),
+    };
+  }
+}
