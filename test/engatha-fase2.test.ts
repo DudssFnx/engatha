@@ -372,6 +372,11 @@ test("baixa parcial mantém o restante em aberto; baixa total quita; baixa maior
 
   const abertas = await bills(app, a, "?filter=abertas");
   assert.equal(abertas.length, 0);
+  // Conta baixada sai das pendentes e fica só nas baixadas (aba Recebidas).
+  const pendentes = await bills(app, a, "?kind=receber&filter=pendentes");
+  assert.equal(pendentes.length, 0);
+  const baixadas = await bills(app, a, "?kind=receber&filter=baixadas");
+  assert.equal(baixadas.length, 1);
   await app.close();
 });
 
