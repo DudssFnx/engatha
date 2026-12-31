@@ -137,7 +137,7 @@ export type SalesOrderStatus = "aberto" | "atendido" | "cancelado";
 export type PurchaseOrderStatus = "aberto" | "recebido" | "cancelado";
 export type BillKind = "receber" | "pagar";
 export type BillStatus = "aberta" | "parcial" | "vencida" | "baixada";
-export type BillFilter = "todas" | "abertas" | "vencidas" | "baixadas";
+export type BillFilter = "todas" | "abertas" | "vencidas" | "baixadas" | "pendentes";
 
 /** Item de pedido: nome, SKU e valor unitário são snapshot do produto. */
 export interface OrderItem {
@@ -1156,6 +1156,7 @@ export class EngathaStore {
         if (filter === "todas") return true;
         if (filter === "abertas") return v.status === "aberta" || v.status === "parcial";
         if (filter === "vencidas") return v.status === "vencida";
+        if (filter === "pendentes") return v.status !== "baixada";
         return v.status === "baixada";
       })
       .sort(
