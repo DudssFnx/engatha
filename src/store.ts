@@ -1,12 +1,13 @@
-// Giro — camada de dados (store).
+// Engatha — camada de dados (store).
 //
 // TODAS as entidades pertencem a uma empresa (companyId) e TODAS as
 // consultas filtram pela empresa: esse é o isolamento multi-tenant do
 // produto. Nenhum método de leitura/escrita aceita operar sem companyId,
 // e buscar um registro de outra empresa equivale a "não encontrado".
 //
-// A store é em memória nesta fase, isolada nesta classe para ser trocada
-// por PostgreSQL sem mudar as rotas.
+// A store é em memória e isolada nesta classe. A persistência em
+// PostgreSQL (src/persistence.ts) grava/restaura snapshots dela com
+// serialize()/restore(), sem mudar as rotas.
 
 import { randomUUID } from "node:crypto";
 import { hashPassword, verifyPassword, newSessionToken } from "./auth.js";
@@ -293,7 +294,32 @@ function publicUser(u: UserRecord): User {
   return rest;
 }
 
-export class GiroStore {
+/**
+ * Snapshot completo do estado da store (persistência — src/persistence.ts).
+ * Cobre TODAS as coleções e contadores internos, incluindo o que não
+ * aparece em nenhuma rota: hashes de senha, sessões abertas, o índice de
+ * e-mails, a numeração dos pedidos e os eventos do Stripe já processados.
+ * As categorias não têm coleção própria: são derivadas das contas e dos
+ * pedidos (ver listCategories), então voltam junto com eles no restore.
+ * Tudo aqui é JSON puro (é o que vai para a coluna jsonb no Postgres).
+ */
+export interface EngathaStateSnapshot {
+  version: 1;
+  companies: Company[];
+  users: (User & { passwordHash: string })[];
+  userIdByEmail: [string, string][];
+  sessions: [string, string][];
+  products: Product[];
+  contacts: Contact[];
+  movements: Movement[];
+  salesOrders: SalesOrder[];
+  purchaseOrders: PurchaseOrder[];
+  bills: Bill[];
+  orderSeq: [string, number][];
+  stripeEvents: string[];
+}
+
+export class EngathaStore {
   private companies = new Map<string, Company>();
   private users = new Map<string, UserRecord>();
   private userIdByEmail = new Map<string, string>(); // e-mail é único global (login)
@@ -1655,5 +1681,78 @@ export class GiroStore {
       ultimosPedidos: this.listSalesOrders(companyId).slice(0, 5),
       ultimasCompras: this.listPurchaseOrders(companyId).slice(0, 5),
     };
+  }
+
+  // ------------------------------------------------------------ persistência
+
+  /**
+   * Exporta TODO o estado interno num objeto JSON serializável, já
+   * desanexado da store (mexer no snapshot não mexe nos dados vivos).
+   * É o que a persistência grava no Postgres (coluna jsonb).
+   */
+  serialize(): EngathaStateSnapshot {
+    return structuredClone({
+      version: 1,
+      companies: [...this.companies.values()],
+      users: [...this.users.values()],
+      userIdByEmail: [...this.userIdByEmail.entries()],
+      sessions: [...this.sessions.entries()],
+      products: [...this.products.values()],
+      contacts: [...this.contacts.values()],
+      movements: [...this.movements],
+      salesOrders: [...this.salesOrders.values()],
+      purchaseOrders: [...this.purchaseOrders.values()],
+      bills: [...this.bills.values()],
+      orderSeq: [...this.orderSeq.entries()],
+      stripeEvents: [...this.stripeEvents],
+    });
+  }
+
+  /**
+   * Substitui TODO o estado atual pelo do snapshot (o conteúdo anterior é
+   * descartado, não mesclado). O snapshot é clonado na entrada: alterações
+   * posteriores no objeto passado não afetam a store. Snapshot malformado
+   * lança Error("snapshot_invalido") e a store fica como estava.
+   */
+  restore(snapshot: EngathaStateSnapshot): void {
+    if (
+      !snapshot ||
+      typeof snapshot !== "object" ||
+      snapshot.version !== 1
+    ) {
+      throw new Error("snapshot_invalido");
+    }
+    const fields = [
+      "companies",
+      "users",
+      "userIdByEmail",
+      "sessions",
+      "products",
+      "contacts",
+      "movements",
+      "salesOrders",
+      "purchaseOrders",
+      "bills",
+      "orderSeq",
+      "stripeEvents",
+    ] as const;
+    for (const field of fields) {
+      if (!Array.isArray(snapshot[field])) {
+        throw new Error("snapshot_invalido");
+      }
+    }
+    const s = structuredClone(snapshot);
+    this.companies = new Map(s.companies.map((c) => [c.id, c]));
+    this.users = new Map(s.users.map((u) => [u.id, u]));
+    this.userIdByEmail = new Map(s.userIdByEmail);
+    this.sessions = new Map(s.sessions);
+    this.products = new Map(s.products.map((p) => [p.id, p]));
+    this.contacts = new Map(s.contacts.map((c) => [c.id, c]));
+    this.movements = [...s.movements];
+    this.salesOrders = new Map(s.salesOrders.map((o) => [o.id, o]));
+    this.purchaseOrders = new Map(s.purchaseOrders.map((o) => [o.id, o]));
+    this.bills = new Map(s.bills.map((b) => [b.id, b]));
+    this.orderSeq = new Map(s.orderSeq);
+    this.stripeEvents = new Set(s.stripeEvents);
   }
 }

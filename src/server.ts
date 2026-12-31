@@ -1,4 +1,4 @@
-// Giro — servidor Fastify.
+// Engatha — servidor Fastify.
 //
 // Rotas:
 //   GET  /api/health
@@ -38,7 +38,7 @@ import fastifyStatic from "@fastify/static";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import {
-  GiroStore,
+  EngathaStore,
   User,
   ContactType,
   MovementType,
@@ -55,12 +55,16 @@ import {
   createBillingProvider,
   handleStripeEvent,
 } from "./billing.js";
+import {
+  PostgresPersistence,
+  initPersistence,
+} from "./persistence.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export interface BuiltApp {
   app: FastifyInstance;
-  store: GiroStore;
+  store: EngathaStore;
   billing: BillingProvider;
 }
 
@@ -168,11 +172,33 @@ const BILL_STATUS_LABEL: Record<string, string> = {
 };
 
 export function buildApp(
-  opts: { billing?: BillingProvider } = {},
+  opts: {
+    billing?: BillingProvider;
+    /** Rótulo do health: de onde os dados sobrevivem a um restart. */
+    persistence?: "postgres" | "memory";
+    /**
+     * Chamado após cada requisição mutante /api/* com resposta 2xx —
+     * é o gatilho de salvamento da persistência (agendamento com
+     * debounce; a requisição nunca espera o banco).
+     */
+    onMutate?: () => void;
+  } = {},
 ): BuiltApp {
-  const store = new GiroStore();
+  const store = new EngathaStore();
   const billing = opts.billing ?? createBillingProvider();
   const app = Fastify({ logger: false });
+
+  if (opts.onMutate) {
+    const onMutate = opts.onMutate;
+    app.addHook("onResponse", async (req, reply) => {
+      if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") {
+        return;
+      }
+      if (!req.url.startsWith("/api/")) return;
+      if (reply.statusCode < 200 || reply.statusCode >= 300) return;
+      onMutate();
+    });
+  }
 
   app.register(fastifyStatic, {
     root: path.join(__dirname, "..", "public"),
@@ -181,8 +207,9 @@ export function buildApp(
 
   app.get("/api/health", async () => ({
     ok: true,
-    service: "giro",
+    service: "engatha",
     billingConfigured: billing.configured,
+    persistence: opts.persistence ?? "memory",
   }));
 
   // ---------------------------------------------------------- auth
@@ -634,7 +661,7 @@ export function buildApp(
     const period = reportQuery(req, reply);
     if (!period) return;
     const r = store.reportSales(req.user!.companyId, period.from, period.to);
-    sendCsv(reply, "giro-relatorio-vendas.csv", [
+    sendCsv(reply, "engatha-relatorio-vendas.csv", [
       ["Relatório de vendas", "De", r.from, "Até", r.to],
       [],
       ["Vendas por cliente"],
@@ -665,7 +692,7 @@ export function buildApp(
         csvMoney(s.amountCents),
         csvMoney(s.remainingCents),
       ]);
-    sendCsv(reply, "giro-relatorio-financeiro.csv", [
+    sendCsv(reply, "engatha-relatorio-financeiro.csv", [
       ["Relatório financeiro", "De", r.from, "Até", r.to],
       [],
       ["A receber por situação (posição atual)"],
@@ -697,7 +724,7 @@ export function buildApp(
     const period = reportQuery(req, reply);
     if (!period) return;
     const r = store.reportStock(req.user!.companyId, period.from, period.to);
-    sendCsv(reply, "giro-relatorio-estoque.csv", [
+    sendCsv(reply, "engatha-relatorio-estoque.csv", [
       ["Relatório de estoque", "De", r.from, "Até", r.to],
       [],
       ["Posição atual"],
@@ -722,7 +749,7 @@ export function buildApp(
     const period = reportQuery(req, reply);
     if (!period) return;
     const r = store.reportDRE(req.user!.companyId, period.from, period.to);
-    sendCsv(reply, "giro-dre-simplificado.csv", [
+    sendCsv(reply, "engatha-dre-simplificado.csv", [
       ["DRE simplificado", "De", r.from, "Até", r.to],
       [],
       ["Receitas realizadas"],
@@ -851,15 +878,58 @@ const isMain =
   process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 
 if (isMain) {
-  const { app } = buildApp();
-  const port = Number(process.env.PORT ?? 3000);
-  app
-    .listen({ port, host: "0.0.0.0" })
-    .then(() => {
-      console.log(`giro ouvindo em http://localhost:${port}`);
-    })
-    .catch((err) => {
+  void (async () => {
+    // Com DATABASE_URL no ambiente, o estado é restaurado do Postgres
+    // ANTES de ouvir; sem a variável, memória pura (health diz "memory").
+    let persistence: PostgresPersistence | null = null;
+    const { app, store } = buildApp({
+      persistence: process.env.DATABASE_URL ? "postgres" : "memory",
+      onMutate: () => persistence?.scheduleSave(),
+    });
+    try {
+      persistence = await initPersistence(store);
+    } catch (err) {
+      console.error(
+        "[engatha] DATABASE_URL definida, mas não foi possível conectar ao Postgres:",
+        err,
+      );
+      process.exit(1);
+    }
+
+    const port = Number(process.env.PORT ?? 3000);
+    try {
+      await app.listen({ port, host: "0.0.0.0" });
+      console.log(`engatha ouvindo em http://localhost:${port}`);
+    } catch (err) {
       console.error(err);
       process.exit(1);
-    });
+    }
+
+    // Encerramento gracioso: para de aceitar, faz o salvamento final do
+    // snapshot e fecha o pool — é o que garante o dado no redeploy.
+    let encerrando = false;
+    const shutdown = (signal: string): void => {
+      if (encerrando) return;
+      encerrando = true;
+      console.log(`[engatha] ${signal}: salvando o estado e encerrando…`);
+      const forceExit = setTimeout(() => process.exit(1), 10_000);
+      forceExit.unref();
+      void (async () => {
+        try {
+          await app.close();
+        } catch {
+          // segue o encerramento mesmo se o close falhar
+        }
+        try {
+          await persistence?.close();
+        } catch (err) {
+          console.error("[engatha] erro no salvamento final:", err);
+        }
+        clearTimeout(forceExit);
+        process.exit(0);
+      })();
+    };
+    process.on("SIGTERM", () => shutdown("SIGTERM"));
+    process.on("SIGINT", () => shutdown("SIGINT"));
+  })();
 }

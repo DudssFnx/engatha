@@ -1,4 +1,4 @@
-// Giro — cobrança (Fase 3): planos pagos via Stripe em modo teste.
+// Engatha — cobrança (Fase 3): planos pagos via Stripe em modo teste.
 //
 // O Stripe fica atrás da interface BillingProvider, com duas
 // implementações:
@@ -19,7 +19,7 @@
 // na store antes de aplicar e marca como processado depois.
 
 import Stripe from "stripe";
-import { GiroStore, Company, PlanId, isPlanId } from "./store.js";
+import { EngathaStore, Company, PlanId, isPlanId } from "./store.js";
 
 /** Forma mínima de um evento do Stripe que o handler consome. */
 export interface StripeEventLike {
@@ -228,7 +228,7 @@ function objMetadata(obj: Obj): Obj {
 }
 
 /** Empresa do evento: metadata.companyId primeiro; senão, pelo customer. */
-function resolveCompany(store: GiroStore, obj: Obj): Company | null {
+function resolveCompany(store: EngathaStore, obj: Obj): Company | null {
   const meta = objMetadata(obj);
   if (typeof meta.companyId === "string") {
     const byMeta = store.companyById(meta.companyId);
@@ -258,7 +258,7 @@ function resolvePlan(
  * sem erro — o webhook responde 200 do mesmo jeito.
  */
 export function handleStripeEvent(
-  store: GiroStore,
+  store: EngathaStore,
   provider: BillingProvider,
   event: StripeEventLike,
 ): { handled: boolean } {
@@ -292,7 +292,7 @@ export function handleStripeEvent(
     case "customer.subscription.updated": {
       const company = resolveCompany(store, obj);
       if (!company) return { handled: false };
-      const patch: Parameters<GiroStore["updateBilling"]>[1] = {};
+      const patch: Parameters<EngathaStore["updateBilling"]>[1] = {};
       if (typeof obj.id === "string") patch.stripeSubscriptionId = obj.id;
       if (typeof obj.customer === "string") {
         patch.stripeCustomerId = obj.customer;
