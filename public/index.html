@@ -1,0 +1,1415 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Giro — Gestão para pequenos negócios</title>
+<style>
+  /* Paleta provisória (Fase 1) — a final troca só estas variáveis. */
+  :root{
+    --base:#f5f1ea;          /* papel quente */
+    --superficie:#fcfaf5;    /* cartões e tabelas sobre o papel */
+    --secundaria:#35302a;    /* taupe quente: blocos, menu, texto forte */
+    --secundaria-suave:#4a443b;
+    --destaque:#b3402a;      /* vermelho-tijolo: só clicável/ativo/selecionado */
+    --destaque-hover:#99351f;
+    --sobre-destaque:#ffffff;
+    --sobre-secundaria:#f1eae0;
+    --texto:#2b2620;
+    --texto-suave:#7c7264;
+    --borda:#ded5c6;
+    --perigo:#9e1b1b;
+    --perigo-fundo:#f8e3e0;
+    --aviso-fundo:#f5ead3;
+    --aviso-texto:#7a5510;
+    --sombra:0 1px 3px rgba(53,48,42,.14);
+    --raio:10px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--base); color:var(--texto);
+    font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  }
+  h1,h2,h3{font-family:Georgia,"Times New Roman",serif; font-weight:700; letter-spacing:-.01em; margin:0}
+  button{font:inherit; cursor:pointer}
+  input,select{font:inherit; color:var(--texto)}
+  a{color:var(--destaque)}
+  :focus-visible{outline:3px solid var(--destaque); outline-offset:2px}
+
+  /* ---------- autenticação ---------- */
+  .auth-wrap{min-height:100vh; display:grid; place-items:center; padding:24px}
+  .auth-card{
+    width:min(430px,100%); background:var(--superficie); border:1px solid var(--borda);
+    border-radius:16px; box-shadow:var(--sombra); padding:32px 30px;
+  }
+  .brand{font-family:Georgia,serif; font-size:2rem; color:var(--secundaria); line-height:1}
+  .brand small{display:block; font-family:system-ui,sans-serif; font-size:.85rem; color:var(--texto-suave); margin-top:6px; letter-spacing:0}
+  .auth-tabs{display:flex; gap:8px; margin:24px 0 18px}
+  .auth-tabs button{
+    flex:1; padding:10px; border-radius:var(--raio); border:1px solid var(--borda);
+    background:transparent; color:var(--texto-suave); font-weight:600;
+  }
+  .auth-tabs button.ativo{background:var(--secundaria); color:var(--sobre-secundaria); border-color:var(--secundaria)}
+  label{display:block; font-size:.86rem; font-weight:600; margin:12px 0 4px}
+  input[type=text],input[type=email],input[type=password],input[type=number],input[type=date],select{
+    width:100%; padding:10px 12px; border:1px solid var(--borda); border-radius:var(--raio);
+    background:#fff; min-height:44px;
+  }
+  .btn{
+    display:inline-flex; align-items:center; justify-content:center; gap:6px;
+    padding:10px 18px; min-height:44px; border-radius:var(--raio); border:1px solid transparent;
+    background:var(--destaque); color:var(--sobre-destaque); font-weight:700;
+  }
+  .btn:hover{background:var(--destaque-hover)}
+  .btn.secundario{background:var(--secundaria); color:var(--sobre-secundaria)}
+  .btn.fantasma{background:transparent; color:var(--texto); border-color:var(--borda)}
+  .btn.perigo{background:transparent; color:var(--perigo); border-color:var(--perigo)}
+  .btn.pequeno{padding:6px 12px; min-height:36px; font-size:.88rem}
+  .btn.largo{width:100%; margin-top:20px}
+  .erro{
+    display:none; background:var(--perigo-fundo); color:var(--perigo);
+    border-radius:var(--raio); padding:10px 14px; margin-top:14px; font-size:.92rem;
+  }
+  .erro.visivel{display:block}
+
+  /* ---------- app logado ---------- */
+  .app{display:grid; grid-template-columns:230px 1fr; min-height:100vh}
+  .menu{
+    background:var(--secundaria); color:var(--sobre-secundaria);
+    padding:22px 14px; display:flex; flex-direction:column; gap:4px;
+  }
+  .menu .brand{color:var(--sobre-secundaria); font-size:1.6rem; padding:0 10px}
+  .menu .empresa{padding:2px 10px 18px; font-size:.85rem; opacity:.75}
+  .menu button{
+    text-align:left; background:transparent; border:0; color:var(--sobre-secundaria);
+    padding:11px 12px; border-radius:8px; font-weight:600; min-height:44px;
+  }
+  .menu button:hover{background:var(--secundaria-suave)}
+  .menu button.ativo{background:var(--destaque); color:var(--sobre-destaque)}
+  .menu .sair{margin-top:auto}
+  .conteudo{padding:28px 30px 60px; max-width:1100px}
+  .conteudo h2{font-size:1.7rem; color:var(--secundaria); margin-bottom:4px}
+  .subtitulo{color:var(--texto-suave); margin:0 0 22px}
+  .cartoes{display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:14px; margin-bottom:26px}
+  .cartao{background:var(--superficie); border:1px solid var(--borda); border-radius:var(--raio); padding:18px; box-shadow:var(--sombra)}
+  .cartao .numero{font-family:Georgia,serif; font-size:2rem; color:var(--secundaria); line-height:1.1}
+  .cartao .rotulo{color:var(--texto-suave); font-size:.88rem}
+  .barra{display:flex; flex-wrap:wrap; gap:10px; align-items:end; margin-bottom:16px}
+  .barra .campo{flex:1; min-width:180px}
+  .barra label{margin-top:0}
+  table{width:100%; border-collapse:collapse; background:var(--superficie); border:1px solid var(--borda); border-radius:var(--raio); overflow:hidden}
+  th,td{padding:10px 12px; text-align:left; border-bottom:1px solid var(--borda); font-size:.94rem}
+  th{background:var(--secundaria); color:var(--sobre-secundaria); font-size:.82rem; text-transform:uppercase; letter-spacing:.04em}
+  tr:last-child td{border-bottom:0}
+  td.acoes{white-space:nowrap; text-align:right}
+  .vazio{padding:26px; text-align:center; color:var(--texto-suave); background:var(--superficie); border:1px dashed var(--borda); border-radius:var(--raio)}
+  .alerta{
+    background:var(--aviso-fundo); color:var(--aviso-texto); border-radius:var(--raio);
+    padding:12px 16px; margin-bottom:10px; font-size:.94rem;
+  }
+  .form-grade{display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:0 14px}
+  .painel{background:var(--superficie); border:1px solid var(--borda); border-radius:var(--raio); padding:20px; margin-bottom:22px; box-shadow:var(--sombra)}
+  .painel h3{color:var(--secundaria); margin-bottom:6px}
+  .oculto{display:none !important}
+  /* ---------- pedidos e financeiro (Fase 2) ---------- */
+  .abas{display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px}
+  .abas button{
+    padding:9px 16px; border-radius:var(--raio); border:1px solid var(--borda);
+    background:transparent; color:var(--texto-suave); font-weight:600; min-height:44px;
+  }
+  .abas button.ativo{background:var(--secundaria); color:var(--sobre-secundaria); border-color:var(--secundaria)}
+  .situacao{
+    display:inline-block; padding:2px 10px; border-radius:999px; font-size:.8rem; font-weight:700;
+    background:var(--base); color:var(--texto); border:1px solid var(--borda); white-space:nowrap;
+  }
+  .situacao.parcial{background:var(--aviso-fundo); color:var(--aviso-texto); border-color:var(--aviso-fundo)}
+  .situacao.vencida{background:var(--perigo-fundo); color:var(--perigo); border-color:var(--perigo-fundo)}
+  .situacao.baixada,.situacao.atendido,.situacao.recebido{background:var(--secundaria); color:var(--sobre-secundaria); border-color:var(--secundaria)}
+  .situacao.cancelado{color:var(--texto-suave); text-decoration:line-through}
+  .item-linha{display:grid; grid-template-columns:2fr .55fr .85fr .85fr auto; gap:8px; align-items:end; margin-bottom:8px}
+  .item-linha label{margin-top:0; font-size:.8rem}
+  .item-linha .item-sub{display:flex; align-items:center; min-height:44px; font-weight:700; color:var(--secundaria)}
+  .total-pedido{
+    display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;
+    border-top:1px solid var(--borda); margin-top:14px; padding-top:12px;
+  }
+  .total-pedido .valor{font-family:Georgia,serif; font-size:1.5rem; color:var(--secundaria)}
+  /* ---------- planos (Fase 3) ---------- */
+  .uso{margin-bottom:14px}
+  .uso .uso-topo{display:flex; justify-content:space-between; font-size:.9rem; margin-bottom:5px}
+  .uso .uso-topo strong{color:var(--secundaria)}
+  .uso-barra{background:var(--base); border:1px solid var(--borda); border-radius:999px; height:12px; overflow:hidden}
+  .uso-barra > div{background:var(--destaque); height:100%; border-radius:999px}
+  .uso-barra > div.cheio{background:var(--perigo)}
+  .plano-cartao{display:flex; flex-direction:column}
+  .plano-cartao .preco{font-family:Georgia,serif; font-size:1.9rem; color:var(--secundaria); line-height:1.1}
+  .plano-cartao ul{margin:12px 0 18px; padding-left:18px; color:var(--texto-suave); font-size:.93rem}
+  .plano-cartao .btn{margin-top:auto}
+  .plano-cartao.atual{border-color:var(--destaque); box-shadow:0 0 0 1px var(--destaque)}
+  @media (max-width:760px){ .item-linha{grid-template-columns:1fr 1fr} }
+  @media (max-width:760px){
+    .app{grid-template-columns:1fr}
+    .menu{flex-direction:row; flex-wrap:wrap; align-items:center}
+    .menu .empresa{padding-bottom:0}
+    .menu .sair{margin:0 0 0 auto}
+    .conteudo{padding:20px 16px 50px}
+  }
+</style>
+</head>
+<body>
+
+<!-- ==================== LOGIN / CADASTRO ==================== -->
+<div id="tela-auth" class="auth-wrap">
+  <div class="auth-card">
+    <div class="brand">Giro<small>Gestão para pequenos negócios</small></div>
+    <div class="auth-tabs">
+      <button id="tab-login" class="ativo" type="button">Entrar</button>
+      <button id="tab-cadastro" type="button">Criar conta da empresa</button>
+    </div>
+
+    <form id="form-login">
+      <label for="login-email">E-mail</label>
+      <input id="login-email" type="email" required autocomplete="email">
+      <label for="login-senha">Senha</label>
+      <input id="login-senha" type="password" required autocomplete="current-password">
+      <button class="btn largo" type="submit">Entrar</button>
+    </form>
+
+    <form id="form-cadastro" class="oculto">
+      <label for="cad-empresa">Nome da empresa</label>
+      <input id="cad-empresa" type="text" required>
+      <label for="cad-nome">Seu nome</label>
+      <input id="cad-nome" type="text" required>
+      <label for="cad-email">E-mail</label>
+      <input id="cad-email" type="email" required autocomplete="email">
+      <label for="cad-senha">Senha (mínimo 6 caracteres)</label>
+      <input id="cad-senha" type="password" required minlength="6" autocomplete="new-password">
+      <button class="btn largo" type="submit">Criar conta e entrar</button>
+    </form>
+
+    <div id="auth-erro" class="erro" role="alert"></div>
+  </div>
+</div>
+
+<!-- ==================== APP ==================== -->
+<div id="tela-app" class="app oculto">
+  <nav class="menu">
+    <div class="brand">Giro</div>
+    <div class="empresa" id="menu-empresa"></div>
+    <button data-view="inicio" class="ativo" type="button">Início</button>
+    <button data-view="produtos" type="button">Produtos</button>
+    <button data-view="contatos" type="button">Contatos</button>
+    <button data-view="estoque" type="button">Estoque</button>
+    <button data-view="vendas" type="button">Vendas</button>
+    <button data-view="compras" type="button">Compras</button>
+    <button data-view="financeiro" type="button">Financeiro</button>
+    <button data-view="relatorios" type="button">Relatórios</button>
+    <button data-view="planos" type="button">Planos</button>
+    <button data-view="equipe" id="menu-equipe" type="button">Equipe</button>
+    <button class="sair" id="btn-sair" type="button">Sair</button>
+  </nav>
+
+  <main class="conteudo">
+    <!-- INÍCIO -->
+    <section id="view-inicio">
+      <h2 id="inicio-titulo">Início</h2>
+      <p class="subtitulo">Resumo da sua empresa.</p>
+      <div class="cartoes">
+        <div class="cartao"><div class="numero" id="card-vendas-mes">–</div><div class="rotulo">em vendas neste mês</div></div>
+        <div class="cartao"><div class="numero" id="card-receber">–</div><div class="rotulo">a receber em aberto</div></div>
+        <div class="cartao"><div class="numero" id="card-pagar">–</div><div class="rotulo">a pagar em aberto</div></div>
+        <div class="cartao"><div class="numero" id="card-vencidas">–</div><div class="rotulo">contas vencidas</div></div>
+        <div class="cartao"><div class="numero" id="card-produtos">–</div><div class="rotulo">produtos cadastrados</div></div>
+        <div class="cartao"><div class="numero" id="card-alertas">–</div><div class="rotulo">produtos em estoque baixo</div></div>
+      </div>
+      <div id="inicio-billing"></div>
+      <div id="inicio-alertas"></div>
+      <h3 style="color:var(--secundaria); margin:20px 0 10px">Últimos pedidos de venda</h3>
+      <div id="inicio-pedidos"></div>
+    </section>
+
+    <!-- PRODUTOS -->
+    <section id="view-produtos" class="oculto">
+      <h2>Produtos</h2>
+      <p class="subtitulo">Cadastro de produtos da empresa. SKU é único dentro da empresa.</p>
+      <div class="painel">
+        <h3 id="produto-form-titulo">Novo produto</h3>
+        <form id="form-produto">
+          <input type="hidden" id="prod-id">
+          <div class="form-grade">
+            <div><label for="prod-nome">Nome</label><input id="prod-nome" type="text" required></div>
+            <div><label for="prod-sku">SKU</label><input id="prod-sku" type="text" required></div>
+            <div><label for="prod-unidade">Unidade</label><input id="prod-unidade" type="text" value="un" required></div>
+            <div><label for="prod-custo">Custo (R$)</label><input id="prod-custo" type="number" min="0" step="0.01" value="0" required></div>
+            <div><label for="prod-preco">Preço de venda (R$)</label><input id="prod-preco" type="number" min="0" step="0.01" value="0" required></div>
+            <div><label for="prod-minimo">Estoque mínimo</label><input id="prod-minimo" type="number" min="0" step="1" value="0" required></div>
+          </div>
+          <div class="erro" id="produto-erro" role="alert"></div>
+          <div style="margin-top:16px; display:flex; gap:10px">
+            <button class="btn" type="submit">Salvar produto</button>
+            <button class="btn fantasma oculto" id="produto-cancelar" type="button">Cancelar edição</button>
+          </div>
+        </form>
+      </div>
+      <div class="barra">
+        <div class="campo"><label for="prod-busca">Buscar por nome ou SKU</label><input id="prod-busca" type="text" placeholder="Ex.: arroz ou ARZ-01"></div>
+      </div>
+      <div id="produtos-lista"></div>
+    </section>
+
+    <!-- CONTATOS -->
+    <section id="view-contatos" class="oculto">
+      <h2>Contatos</h2>
+      <p class="subtitulo">Clientes e fornecedores da empresa.</p>
+      <div class="painel">
+        <h3 id="contato-form-titulo">Novo contato</h3>
+        <form id="form-contato">
+          <input type="hidden" id="cont-id">
+          <div class="form-grade">
+            <div><label for="cont-nome">Nome</label><input id="cont-nome" type="text" required></div>
+            <div><label for="cont-tipo">Tipo</label>
+              <select id="cont-tipo"><option value="cliente">Cliente</option><option value="fornecedor">Fornecedor</option></select></div>
+            <div><label for="cont-email">E-mail</label><input id="cont-email" type="email"></div>
+            <div><label for="cont-fone">Telefone</label><input id="cont-fone" type="text"></div>
+            <div><label for="cont-doc">Documento (CPF/CNPJ, opcional)</label><input id="cont-doc" type="text"></div>
+          </div>
+          <div style="margin-top:16px; display:flex; gap:10px">
+            <button class="btn" type="submit">Salvar contato</button>
+            <button class="btn fantasma oculto" id="contato-cancelar" type="button">Cancelar edição</button>
+          </div>
+        </form>
+      </div>
+      <div class="barra">
+        <div class="campo"><label for="cont-filtro">Mostrar</label>
+          <select id="cont-filtro"><option value="">Todos</option><option value="cliente">Clientes</option><option value="fornecedor">Fornecedores</option></select></div>
+      </div>
+      <div id="contatos-lista"></div>
+    </section>
+
+    <!-- ESTOQUE -->
+    <section id="view-estoque" class="oculto">
+      <h2>Estoque</h2>
+      <p class="subtitulo">Saldo calculado das movimentações. Saída maior que o saldo é recusada.</p>
+      <div id="estoque-alertas"></div>
+      <div class="painel">
+        <h3>Nova movimentação</h3>
+        <form id="form-movimento">
+          <div class="form-grade">
+            <div><label for="mov-produto">Produto</label><select id="mov-produto" required></select></div>
+            <div><label for="mov-tipo">Tipo</label>
+              <select id="mov-tipo"><option value="entrada">Entrada</option><option value="saida">Saída</option></select></div>
+            <div><label for="mov-qtd">Quantidade</label><input id="mov-qtd" type="number" min="1" step="1" value="1" required></div>
+            <div><label for="mov-motivo">Motivo</label><input id="mov-motivo" type="text" required placeholder="Ex.: compra, venda, ajuste"></div>
+          </div>
+          <div class="erro" id="movimento-erro" role="alert"></div>
+          <div style="margin-top:16px"><button class="btn" type="submit">Registrar movimentação</button></div>
+        </form>
+      </div>
+      <h3 style="color:var(--secundaria); margin-bottom:10px">Saldos</h3>
+      <div id="estoque-saldos" style="margin-bottom:26px"></div>
+      <h3 style="color:var(--secundaria); margin-bottom:10px">Histórico de movimentações</h3>
+      <div class="barra">
+        <div class="campo"><label for="hist-produto">Filtrar por produto</label>
+          <select id="hist-produto"><option value="">Todos os produtos</option></select></div>
+      </div>
+      <div id="estoque-historico"></div>
+    </section>
+
+    <!-- VENDAS -->
+    <section id="view-vendas" class="oculto">
+      <h2>Vendas</h2>
+      <p class="subtitulo">Pedidos de venda. Ao atender, o estoque baixa e a conta a receber é gerada.</p>
+      <div class="painel">
+        <h3>Novo pedido de venda</h3>
+        <form id="form-venda">
+          <div class="form-grade">
+            <div><label for="venda-cliente">Cliente</label><select id="venda-cliente" required></select></div>
+            <div><label for="venda-vencimento">Vencimento da conta</label><input id="venda-vencimento" type="date" required></div>
+            <div><label for="venda-forma">Forma de pagamento</label>
+              <select id="venda-forma">
+                <option value="pix">Pix</option><option value="boleto">Boleto</option>
+                <option value="cartao">Cartão</option><option value="dinheiro">Dinheiro</option>
+              </select></div>
+            <div><label for="venda-categoria">Categoria</label><input id="venda-categoria" type="text" list="categorias-list" value="Vendas"></div>
+          </div>
+          <h3 style="margin-top:18px">Itens</h3>
+          <div id="venda-itens"></div>
+          <button class="btn fantasma pequeno" id="venda-add-item" type="button">+ Adicionar item</button>
+          <div class="form-grade" style="margin-top:14px">
+            <div><label for="venda-desconto">Desconto (R$)</label><input id="venda-desconto" type="number" min="0" step="0.01" value="0"></div>
+          </div>
+          <div class="total-pedido"><span>Total do pedido</span><span class="valor" id="venda-total">R$ 0,00</span></div>
+          <div class="erro" id="venda-erro" role="alert"></div>
+          <div style="margin-top:16px"><button class="btn" type="submit">Salvar pedido</button></div>
+        </form>
+      </div>
+      <div class="erro" id="vendas-erro" role="alert" style="margin-bottom:14px"></div>
+      <div id="vendas-lista"></div>
+    </section>
+
+    <!-- COMPRAS -->
+    <section id="view-compras" class="oculto">
+      <h2>Compras</h2>
+      <p class="subtitulo">Pedidos de compra. Ao receber, o estoque entra e a conta a pagar é gerada.</p>
+      <div class="painel">
+        <h3>Novo pedido de compra</h3>
+        <form id="form-compra">
+          <div class="form-grade">
+            <div><label for="compra-fornecedor">Fornecedor</label><select id="compra-fornecedor" required></select></div>
+            <div><label for="compra-vencimento">Vencimento da conta</label><input id="compra-vencimento" type="date" required></div>
+            <div><label for="compra-forma">Forma de pagamento</label>
+              <select id="compra-forma">
+                <option value="pix">Pix</option><option value="boleto">Boleto</option>
+                <option value="cartao">Cartão</option><option value="dinheiro">Dinheiro</option>
+              </select></div>
+            <div><label for="compra-categoria">Categoria</label><input id="compra-categoria" type="text" list="categorias-list" value="Fornecedores"></div>
+          </div>
+          <h3 style="margin-top:18px">Itens</h3>
+          <div id="compra-itens"></div>
+          <button class="btn fantasma pequeno" id="compra-add-item" type="button">+ Adicionar item</button>
+          <div class="total-pedido"><span>Total do pedido</span><span class="valor" id="compra-total">R$ 0,00</span></div>
+          <div class="erro" id="compra-erro" role="alert"></div>
+          <div style="margin-top:16px"><button class="btn" type="submit">Salvar pedido</button></div>
+        </form>
+      </div>
+      <div class="erro" id="compras-erro" role="alert" style="margin-bottom:14px"></div>
+      <div id="compras-lista"></div>
+    </section>
+
+    <!-- FINANCEIRO -->
+    <section id="view-financeiro" class="oculto">
+      <h2>Financeiro</h2>
+      <p class="subtitulo">Contas a receber e a pagar, baixas e fluxo de caixa.</p>
+
+      <div class="painel">
+        <h3>Fluxo de caixa</h3>
+        <form id="form-fluxo">
+          <div class="barra" style="margin-bottom:6px">
+            <div class="campo"><label for="fluxo-de">De</label><input id="fluxo-de" type="date" required></div>
+            <div class="campo"><label for="fluxo-ate">Até</label><input id="fluxo-ate" type="date" required></div>
+            <div><button class="btn secundario" type="submit">Atualizar</button></div>
+          </div>
+        </form>
+        <div class="cartoes" style="margin:14px 0 0">
+          <div class="cartao"><div class="numero" id="fluxo-entradas">–</div><div class="rotulo">entradas realizadas</div></div>
+          <div class="cartao"><div class="numero" id="fluxo-saidas">–</div><div class="rotulo">saídas realizadas</div></div>
+          <div class="cartao"><div class="numero" id="fluxo-saldo">–</div><div class="rotulo">saldo realizado</div></div>
+          <div class="cartao"><div class="numero" id="fluxo-receber">–</div><div class="rotulo">a receber no período</div></div>
+          <div class="cartao"><div class="numero" id="fluxo-pagar">–</div><div class="rotulo">a pagar no período</div></div>
+          <div class="cartao"><div class="numero" id="fluxo-projetado">–</div><div class="rotulo">saldo projetado</div></div>
+        </div>
+      </div>
+
+      <div class="painel">
+        <h3>Nova conta manual</h3>
+        <form id="form-conta">
+          <div class="form-grade">
+            <div><label for="conta-tipo">Tipo</label>
+              <select id="conta-tipo"><option value="receber">A receber</option><option value="pagar">A pagar</option></select></div>
+            <div><label for="conta-descricao">Descrição</label><input id="conta-descricao" type="text" required placeholder="Ex.: aluguel, mensalidade"></div>
+            <div><label for="conta-contato">Contato (opcional)</label><select id="conta-contato"><option value="">—</option></select></div>
+            <div><label for="conta-categoria">Categoria</label><input id="conta-categoria" type="text" list="categorias-list"></div>
+            <div><label for="conta-valor">Valor (R$)</label><input id="conta-valor" type="number" min="0.01" step="0.01" required></div>
+            <div><label for="conta-vencimento">Vencimento</label><input id="conta-vencimento" type="date" required></div>
+            <div><label for="conta-forma">Forma de pagamento</label>
+              <select id="conta-forma">
+                <option value="pix">Pix</option><option value="boleto">Boleto</option>
+                <option value="cartao">Cartão</option><option value="dinheiro">Dinheiro</option>
+              </select></div>
+          </div>
+          <div class="erro" id="conta-erro" role="alert"></div>
+          <div style="margin-top:16px"><button class="btn" type="submit">Lançar conta</button></div>
+        </form>
+      </div>
+
+      <div class="painel oculto" id="baixa-painel">
+        <h3>Baixar conta</h3>
+        <p class="subtitulo" id="baixa-descricao" style="margin-bottom:8px"></p>
+        <form id="form-baixa">
+          <input type="hidden" id="baixa-id">
+          <div class="form-grade">
+            <div><label for="baixa-valor">Valor da baixa (R$)</label><input id="baixa-valor" type="number" min="0.01" step="0.01" required></div>
+            <div><label for="baixa-data">Data</label><input id="baixa-data" type="date" required></div>
+            <div><label for="baixa-forma">Forma de pagamento</label>
+              <select id="baixa-forma">
+                <option value="pix">Pix</option><option value="boleto">Boleto</option>
+                <option value="cartao">Cartão</option><option value="dinheiro">Dinheiro</option>
+              </select></div>
+          </div>
+          <div class="erro" id="baixa-erro" role="alert"></div>
+          <div style="margin-top:16px; display:flex; gap:10px">
+            <button class="btn" type="submit">Confirmar baixa</button>
+            <button class="btn fantasma" id="baixa-cancelar" type="button">Fechar</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="abas" id="fin-tipos">
+        <button data-tipo="" class="ativo" type="button">Todas</button>
+        <button data-tipo="receber" type="button">A receber</button>
+        <button data-tipo="pagar" type="button">A pagar</button>
+      </div>
+      <div class="barra">
+        <div class="campo"><label for="fin-status">Situação</label>
+          <select id="fin-status">
+            <option value="todas">Todas</option><option value="abertas">Abertas</option>
+            <option value="vencidas">Vencidas</option><option value="baixadas">Baixadas</option>
+          </select></div>
+      </div>
+      <div id="financeiro-lista"></div>
+    </section>
+
+    <datalist id="categorias-list"></datalist>
+
+    <!-- RELATÓRIOS -->
+    <section id="view-relatorios" class="oculto">
+      <h2>Relatórios</h2>
+      <p class="subtitulo">Vendas, financeiro, estoque e DRE simplificado — calculados no servidor, só com os dados da sua empresa.</p>
+
+      <div class="painel">
+        <h3>Período</h3>
+        <form id="form-relatorios">
+          <div class="barra" style="margin-bottom:6px">
+            <div class="campo"><label for="rel-de">De</label><input id="rel-de" type="date" required></div>
+            <div class="campo"><label for="rel-ate">Até</label><input id="rel-ate" type="date" required></div>
+            <div><button class="btn secundario" type="submit">Atualizar</button></div>
+          </div>
+        </form>
+        <p class="subtitulo" style="margin:0">Vendas, realizado e DRE consideram o período. Situação e categoria do financeiro, e a posição do estoque, são a foto atual da empresa.</p>
+      </div>
+
+      <div class="painel">
+        <h3>Vendas</h3>
+        <div class="cartoes" style="margin:14px 0">
+          <div class="cartao"><div class="numero" id="rel-vendas-total">–</div><div class="rotulo">total vendido (pedidos atendidos)</div></div>
+          <div class="cartao"><div class="numero" id="rel-vendas-pedidos">–</div><div class="rotulo">pedidos atendidos</div></div>
+          <div class="cartao"><div class="numero" id="rel-vendas-ticket">–</div><div class="rotulo">ticket médio</div></div>
+        </div>
+        <h3 style="margin-top:18px">Por cliente</h3>
+        <div id="rel-vendas-cliente"></div>
+        <h3 style="margin-top:18px">Por produto</h3>
+        <div id="rel-vendas-produto"></div>
+        <div style="margin-top:16px"><button class="btn fantasma" type="button" data-csv="sales">Baixar CSV de vendas</button></div>
+      </div>
+
+      <div class="painel">
+        <h3>Financeiro</h3>
+        <div class="cartoes" style="margin:14px 0">
+          <div class="cartao"><div class="numero" id="rel-fin-recebido">–</div><div class="rotulo">recebido no período</div></div>
+          <div class="cartao"><div class="numero" id="rel-fin-pago">–</div><div class="rotulo">pago no período</div></div>
+          <div class="cartao"><div class="numero" id="rel-fin-saldo">–</div><div class="rotulo">saldo realizado no período</div></div>
+        </div>
+        <h3 style="margin-top:18px">A receber por situação</h3>
+        <div id="rel-fin-receber-situacao"></div>
+        <h3 style="margin-top:18px">A pagar por situação</h3>
+        <div id="rel-fin-pagar-situacao"></div>
+        <h3 style="margin-top:18px">Por categoria</h3>
+        <div id="rel-fin-categoria"></div>
+        <div style="margin-top:16px"><button class="btn fantasma" type="button" data-csv="finance">Baixar CSV do financeiro</button></div>
+      </div>
+
+      <div class="painel">
+        <h3>Estoque</h3>
+        <div class="cartoes" style="margin:14px 0">
+          <div class="cartao"><div class="numero" id="rel-est-saldo">–</div><div class="rotulo">itens em estoque (saldo total)</div></div>
+          <div class="cartao"><div class="numero" id="rel-est-custo">–</div><div class="rotulo">valor em estoque a custo</div></div>
+          <div class="cartao"><div class="numero" id="rel-est-venda">–</div><div class="rotulo">valor em estoque a preço de venda</div></div>
+        </div>
+        <h3 style="margin-top:18px">Posição atual</h3>
+        <div id="rel-est-posicao"></div>
+        <h3 style="margin-top:18px">Produtos parados (sem saída no período)</h3>
+        <div id="rel-est-parados"></div>
+        <div style="margin-top:16px"><button class="btn fantasma" type="button" data-csv="stock">Baixar CSV de estoque</button></div>
+      </div>
+
+      <div class="painel">
+        <h3>DRE simplificado</h3>
+        <p class="subtitulo">Receitas e despesas <strong>realizadas</strong> no período (baixas das contas), agrupadas por categoria. É uma versão simplificada do demonstrativo — não substitui a contabilidade.</p>
+        <h3 style="margin-top:14px">Receitas</h3>
+        <div id="rel-dre-receitas"></div>
+        <h3 style="margin-top:18px">Despesas</h3>
+        <div id="rel-dre-despesas"></div>
+        <div class="total-pedido"><span>Resultado do período</span><span class="valor" id="rel-dre-resultado">–</span></div>
+        <div style="margin-top:16px"><button class="btn fantasma" type="button" data-csv="dre">Baixar CSV do DRE</button></div>
+      </div>
+    </section>
+
+    <!-- PLANOS -->
+    <section id="view-planos" class="oculto">
+      <h2>Planos</h2>
+      <p class="subtitulo">Assinatura da empresa. Preços de demonstração — cobrança em modo teste (Stripe).</p>
+      <div id="planos-aviso"></div>
+      <div class="painel">
+        <h3>Plano atual: <span id="plano-atual-nome">–</span> <span id="plano-atual-status"></span></h3>
+        <p class="subtitulo" style="margin-bottom:16px">Uso da empresa em relação aos limites do plano. Os limites valem no servidor: ao atingir um deles, o cadastro é recusado até o upgrade.</p>
+        <div id="plano-uso"></div>
+        <div style="margin-top:8px">
+          <button class="btn secundario oculto" id="plano-portal" type="button">Gerenciar assinatura</button>
+        </div>
+        <div class="erro" id="planos-erro" role="alert"></div>
+      </div>
+      <div class="cartoes" id="planos-cartoes" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr))"></div>
+    </section>
+
+    <!-- EQUIPE -->
+    <section id="view-equipe" class="oculto">
+      <h2>Equipe</h2>
+      <p class="subtitulo">Usuários da empresa. Só o dono cadastra funcionários.</p>
+      <div class="painel" id="equipe-form-painel">
+        <h3>Novo funcionário</h3>
+        <form id="form-funcionario">
+          <div class="form-grade">
+            <div><label for="func-nome">Nome</label><input id="func-nome" type="text" required></div>
+            <div><label for="func-email">E-mail</label><input id="func-email" type="email" required></div>
+            <div><label for="func-senha">Senha (mínimo 6)</label><input id="func-senha" type="password" minlength="6" required></div>
+          </div>
+          <div class="erro" id="funcionario-erro" role="alert"></div>
+          <div style="margin-top:16px"><button class="btn" type="submit">Cadastrar funcionário</button></div>
+        </form>
+      </div>
+      <div id="equipe-lista"></div>
+    </section>
+  </main>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const token = () => localStorage.getItem("giro_token");
+const fmtBRL = (cents) => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const ERROS = {
+  credenciais_invalidas: "E-mail ou senha incorretos.",
+  email_em_uso: "Este e-mail já está cadastrado.",
+  sku_duplicado: "Já existe um produto com este SKU nesta empresa.",
+  estoque_insuficiente: "Estoque insuficiente para concluir a operação.",
+  dados_invalidos: "Confira os campos e tente de novo.",
+  nao_autenticado: "Sessão expirada. Entre de novo.",
+  sem_permissao: "Você não tem permissão para isso.",
+  nao_encontrado: "Registro não encontrado.",
+  transicao_invalida: "Esta operação não é permitida na situação atual do pedido.",
+  conta_com_baixa: "A conta vinculada já tem baixa — não dá para cancelar o pedido.",
+  tipo_contato_invalido: "O contato escolhido não é do tipo esperado (cliente/fornecedor).",
+  desconto_invalido: "Desconto maior que o subtotal do pedido.",
+  pedido_vazio: "Adicione ao menos um item ao pedido.",
+  valor_baixa_invalido: "Valor da baixa maior que o restante da conta.",
+  valor_invalido: "Valor inválido.",
+  plano_limite: "Limite do plano atingido. Faça upgrade para continuar cadastrando.",
+  assinatura_inadimplente: "Assinatura inadimplente: novos cadastros estão bloqueados até regularizar a assinatura.",
+  cobranca_nao_configurada: "Cobrança não configurada neste ambiente (sem chaves do Stripe).",
+  sem_assinatura_stripe: "Ainda não há assinatura para gerenciar. Assine um plano primeiro.",
+  preco_nao_configurado: "Preço deste plano não configurado no Stripe.",
+  stripe_indisponivel: "O Stripe não respondeu agora. Tente de novo em instantes.",
+};
+const msgErro = (code) => ERROS[code] || "Algo deu errado. Tente de novo.";
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    ...opts,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token() ? { Authorization: "Bearer " + token() } : {}),
+      ...(opts.headers || {}),
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "erro");
+  return data;
+}
+
+let eu = null;       // usuário logado
+let empresa = null;  // empresa do usuário
+let produtosCache = [];
+
+// ---------------- auth ----------------
+function mostrarErroAuth(code) {
+  const el = $("auth-erro");
+  el.textContent = msgErro(code);
+  el.classList.add("visivel");
+}
+$("tab-login").addEventListener("click", () => {
+  $("tab-login").classList.add("ativo"); $("tab-cadastro").classList.remove("ativo");
+  $("form-login").classList.remove("oculto"); $("form-cadastro").classList.add("oculto");
+  $("auth-erro").classList.remove("visivel");
+});
+$("tab-cadastro").addEventListener("click", () => {
+  $("tab-cadastro").classList.add("ativo"); $("tab-login").classList.remove("ativo");
+  $("form-cadastro").classList.remove("oculto"); $("form-login").classList.add("oculto");
+  $("auth-erro").classList.remove("visivel");
+});
+$("form-login").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email: $("login-email").value, password: $("login-senha").value }),
+    });
+    entrar(r);
+  } catch (err) { mostrarErroAuth(err.message); }
+});
+$("form-cadastro").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        companyName: $("cad-empresa").value,
+        ownerName: $("cad-nome").value,
+        email: $("cad-email").value,
+        password: $("cad-senha").value,
+      }),
+    });
+    entrar(r);
+  } catch (err) { mostrarErroAuth(err.message); }
+});
+function entrar(r) {
+  localStorage.setItem("giro_token", r.token);
+  eu = r.user; empresa = r.company;
+  montarApp();
+}
+$("btn-sair").addEventListener("click", async () => {
+  try { await api("/api/auth/logout", { method: "POST" }); } catch (_) {}
+  localStorage.removeItem("giro_token");
+  location.reload();
+});
+
+// ---------------- navegação ----------------
+function montarApp() {
+  $("tela-auth").classList.add("oculto");
+  $("tela-app").classList.remove("oculto");
+  $("menu-empresa").textContent = empresa.name + " · " + eu.name + " (" + (eu.role === "dono" ? "dono" : "funcionário") + ")";
+  $("inicio-titulo").textContent = "Olá, " + eu.name.split(" ")[0];
+  if (eu.role !== "dono") $("equipe-form-painel").classList.add("oculto");
+  carregarInicio();
+}
+const VIEWS = ["inicio", "produtos", "contatos", "estoque", "vendas", "compras", "financeiro", "relatorios", "planos", "equipe"];
+document.querySelectorAll(".menu button[data-view]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".menu button[data-view]").forEach((b) => b.classList.remove("ativo"));
+    btn.classList.add("ativo");
+    VIEWS.forEach((v) => $("view-" + v).classList.toggle("oculto", v !== btn.dataset.view));
+    ({ inicio: carregarInicio, produtos: carregarProdutos, contatos: carregarContatos, estoque: carregarEstoque, vendas: carregarVendas, compras: carregarCompras, financeiro: carregarFinanceiro, relatorios: carregarRelatorios, planos: carregarPlanos, equipe: carregarEquipe })[btn.dataset.view]();
+  });
+});
+
+// ---------------- utilidades (Fase 2) ----------------
+const FORMAS = { pix: "Pix", boleto: "Boleto", cartao: "Cartão", dinheiro: "Dinheiro" };
+const SITUACOES = {
+  aberto: "Aberto", atendido: "Atendido", recebido: "Recebido", cancelado: "Cancelado",
+  aberta: "Aberta", parcial: "Parcial", vencida: "Vencida", baixada: "Baixada",
+};
+const fmtData = (s) => { const [y, m, d] = String(s).slice(0, 10).split("-"); return `${d}/${m}/${y}`; };
+const hojeISO = () => { const d = new Date(); const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+const badge = (status) => `<span class="situacao ${esc(status)}">${esc(SITUACOES[status] || status)}</span>`;
+const ERROS_PLANO = ["plano_limite", "assinatura_inadimplente"];
+function mostrarErro(id, code) {
+  const el = $(id);
+  el.innerHTML = esc(msgErro(code)) +
+    (ERROS_PLANO.includes(code)
+      ? ' <button class="btn pequeno" type="button" onclick="irParaPlanos()">Ver planos</button>'
+      : "");
+  el.classList.add("visivel");
+}
+function irParaPlanos() {
+  document.querySelector('.menu button[data-view="planos"]').click();
+}
+function limparErro(id) { $(id).classList.remove("visivel"); }
+
+let contatosCache = [];
+async function carregarCategorias() {
+  try {
+    const r = await api("/api/finance/categories");
+    $("categorias-list").innerHTML = r.categories.map((c) => `<option value="${esc(c)}">`).join("");
+  } catch (_) {}
+}
+
+// ---------------- início ----------------
+async function carregarInicio() {
+  const d = await api("/api/dashboard");
+  produtosCache = await api("/api/products").then((r) => r.products).catch(() => produtosCache);
+  $("card-vendas-mes").textContent = fmtBRL(d.vendasMesCents);
+  $("card-receber").textContent = fmtBRL(d.aReceberAbertoCents);
+  $("card-pagar").textContent = fmtBRL(d.aPagarAbertoCents);
+  $("card-vencidas").textContent = d.vencidasCount ? `${d.vencidasCount} (${fmtBRL(d.vencidasCents)})` : "0";
+  $("card-produtos").textContent = d.produtosCount;
+  $("card-alertas").textContent = d.alertasEstoque.length;
+  $("inicio-alertas").innerHTML = d.alertasEstoque.length
+    ? "<h3 style='color:var(--secundaria);margin-bottom:10px'>Estoque baixo</h3>" + d.alertasEstoque.map(({ product, balance }) =>
+        `<div class="alerta"><strong>${esc(product.name)}</strong> (${esc(product.sku)}): saldo ${balance} ${esc(product.unit)}, mínimo ${product.minStock}.</div>`).join("")
+    : "";
+  $("inicio-pedidos").innerHTML = d.ultimosPedidos.length
+    ? `<table><thead><tr><th>Nº</th><th>Data</th><th>Cliente</th><th>Total</th><th>Situação</th></tr></thead><tbody>${
+        d.ultimosPedidos.map((o) => `<tr>
+          <td>${o.number}</td><td>${fmtData(o.createdAt)}</td><td>${esc(o.contactName)}</td>
+          <td>${fmtBRL(o.totalCents)}</td><td>${badge(o.status)}</td></tr>`).join("")}</tbody></table>`
+    : '<div class="vazio">Nenhum pedido de venda ainda.</div>';
+  try {
+    const b = await api("/api/billing");
+    $("inicio-billing").innerHTML =
+      b.status === "inadimplente"
+        ? `<div class="alerta" style="background:var(--perigo-fundo); color:var(--perigo)"><strong>Assinatura inadimplente.</strong> Novos cadastros estão bloqueados até regularizar. <button class="btn pequeno" type="button" onclick="irParaPlanos()">Ver planos</button></div>`
+        : b.status === "cancelada"
+          ? `<div class="alerta"><strong>Assinatura cancelada.</strong> A empresa voltou ao plano Grátis. <button class="btn pequeno" type="button" onclick="irParaPlanos()">Ver planos</button></div>`
+          : "";
+  } catch (_) { $("inicio-billing").innerHTML = ""; }
+}
+
+// ---------------- produtos ----------------
+function tabelaProdutos(products) {
+  if (!products.length) return '<div class="vazio">Nenhum produto encontrado.</div>';
+  return `<table><thead><tr><th>Nome</th><th>SKU</th><th>Unidade</th><th>Custo</th><th>Preço</th><th>Mínimo</th><th></th></tr></thead><tbody>${
+    products.map((p) => `<tr>
+      <td>${esc(p.name)}</td><td>${esc(p.sku)}</td><td>${esc(p.unit)}</td>
+      <td>${fmtBRL(p.costCents)}</td><td>${fmtBRL(p.priceCents)}</td><td>${p.minStock}</td>
+      <td class="acoes">
+        <button class="btn fantasma pequeno" data-editar-prod="${p.id}" type="button">Editar</button>
+        <button class="btn perigo pequeno" data-excluir-prod="${p.id}" type="button">Excluir</button>
+      </td></tr>`).join("")
+  }</tbody></table>`;
+}
+async function carregarProdutos() {
+  const busca = $("prod-busca").value.trim();
+  const r = await api("/api/products" + (busca ? "?search=" + encodeURIComponent(busca) : ""));
+  produtosCache = r.products;
+  $("produtos-lista").innerHTML = tabelaProdutos(r.products);
+  document.querySelectorAll("[data-editar-prod]").forEach((b) =>
+    b.addEventListener("click", () => editarProduto(b.dataset.editarProd)));
+  document.querySelectorAll("[data-excluir-prod]").forEach((b) =>
+    b.addEventListener("click", () => excluirProduto(b.dataset.excluirProd)));
+}
+let timerBusca;
+$("prod-busca").addEventListener("input", () => { clearTimeout(timerBusca); timerBusca = setTimeout(carregarProdutos, 250); });
+function editarProduto(id) {
+  const p = produtosCache.find((x) => x.id === id);
+  if (!p) return;
+  $("prod-id").value = p.id; $("prod-nome").value = p.name; $("prod-sku").value = p.sku;
+  $("prod-unidade").value = p.unit; $("prod-custo").value = (p.costCents / 100).toFixed(2);
+  $("prod-preco").value = (p.priceCents / 100).toFixed(2); $("prod-minimo").value = p.minStock;
+  $("produto-form-titulo").textContent = "Editar produto";
+  $("produto-cancelar").classList.remove("oculto");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+function limparFormProduto() {
+  $("form-produto").reset(); $("prod-id").value = ""; $("prod-unidade").value = "un";
+  $("produto-form-titulo").textContent = "Novo produto";
+  $("produto-cancelar").classList.add("oculto");
+  $("produto-erro").classList.remove("visivel");
+}
+$("produto-cancelar").addEventListener("click", limparFormProduto);
+async function excluirProduto(id) {
+  if (!confirm("Excluir este produto e suas movimentações?")) return;
+  await api("/api/products/" + id, { method: "DELETE" });
+  limparFormProduto(); carregarProdutos();
+}
+$("form-produto").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const id = $("prod-id").value;
+  const payload = {
+    name: $("prod-nome").value, sku: $("prod-sku").value, unit: $("prod-unidade").value,
+    costCents: Math.round(parseFloat($("prod-custo").value || "0") * 100),
+    priceCents: Math.round(parseFloat($("prod-preco").value || "0") * 100),
+    minStock: parseInt($("prod-minimo").value || "0", 10),
+  };
+  try {
+    await api(id ? "/api/products/" + id : "/api/products", { method: id ? "PUT" : "POST", body: JSON.stringify(payload) });
+    limparFormProduto(); carregarProdutos();
+  } catch (err) { mostrarErro("produto-erro", err.message); }
+});
+
+// ---------------- contatos ----------------
+async function carregarContatos() {
+  const tipo = $("cont-filtro").value;
+  const r = await api("/api/contacts" + (tipo ? "?type=" + tipo : ""));
+  const lista = $("contatos-lista");
+  lista.innerHTML = r.contacts.length
+    ? `<table><thead><tr><th>Nome</th><th>Tipo</th><th>E-mail</th><th>Telefone</th><th>Documento</th><th></th></tr></thead><tbody>${
+        r.contacts.map((c) => `<tr>
+          <td>${esc(c.name)}</td><td>${c.type === "cliente" ? "Cliente" : "Fornecedor"}</td>
+          <td>${esc(c.email)}</td><td>${esc(c.phone)}</td><td>${esc(c.document)}</td>
+          <td class="acoes">
+            <button class="btn fantasma pequeno" data-editar-cont="${c.id}" type="button">Editar</button>
+            <button class="btn perigo pequeno" data-excluir-cont="${c.id}" type="button">Excluir</button>
+          </td></tr>`).join("")}</tbody></table>`
+    : '<div class="vazio">Nenhum contato encontrado.</div>';
+  document.querySelectorAll("[data-editar-cont]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const c = r.contacts.find((x) => x.id === b.dataset.editarCont);
+      if (!c) return;
+      $("cont-id").value = c.id; $("cont-nome").value = c.name; $("cont-tipo").value = c.type;
+      $("cont-email").value = c.email; $("cont-fone").value = c.phone; $("cont-doc").value = c.document;
+      $("contato-form-titulo").textContent = "Editar contato";
+      $("contato-cancelar").classList.remove("oculto");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }));
+  document.querySelectorAll("[data-excluir-cont]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      if (!confirm("Excluir este contato?")) return;
+      await api("/api/contacts/" + b.dataset.excluirCont, { method: "DELETE" });
+      limparFormContato(); carregarContatos();
+    }));
+}
+$("cont-filtro").addEventListener("change", carregarContatos);
+function limparFormContato() {
+  $("form-contato").reset(); $("cont-id").value = "";
+  $("contato-form-titulo").textContent = "Novo contato";
+  $("contato-cancelar").classList.add("oculto");
+}
+$("contato-cancelar").addEventListener("click", limparFormContato);
+$("form-contato").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const id = $("cont-id").value;
+  const payload = {
+    name: $("cont-nome").value, type: $("cont-tipo").value,
+    email: $("cont-email").value, phone: $("cont-fone").value, document: $("cont-doc").value,
+  };
+  await api(id ? "/api/contacts/" + id : "/api/contacts", { method: id ? "PUT" : "POST", body: JSON.stringify(payload) });
+  limparFormContato(); carregarContatos();
+});
+
+// ---------------- estoque ----------------
+async function carregarEstoque() {
+  const [prod, saldos, alertas] = await Promise.all([
+    api("/api/products"), api("/api/stock/balances"), api("/api/stock/alerts"),
+  ]);
+  produtosCache = prod.products;
+  const opcoes = prod.products.map((p) => `<option value="${p.id}">${esc(p.name)} (${esc(p.sku)})</option>`).join("");
+  $("mov-produto").innerHTML = opcoes || '<option value="">Cadastre um produto primeiro</option>';
+  $("hist-produto").innerHTML = '<option value="">Todos os produtos</option>' + opcoes;
+  $("estoque-alertas").innerHTML = alertas.alerts.map(({ product, balance }) =>
+    `<div class="alerta"><strong>Estoque baixo:</strong> ${esc(product.name)} — saldo ${balance} ${esc(product.unit)} (mínimo ${product.minStock}).</div>`).join("");
+  $("estoque-saldos").innerHTML = saldos.balances.length
+    ? `<table><thead><tr><th>Produto</th><th>SKU</th><th>Saldo</th><th>Mínimo</th><th>Situação</th></tr></thead><tbody>${
+        saldos.balances.map(({ product, balance }) => `<tr>
+          <td>${esc(product.name)}</td><td>${esc(product.sku)}</td>
+          <td><strong>${balance}</strong> ${esc(product.unit)}</td><td>${product.minStock}</td>
+          <td>${balance <= product.minStock ? "Estoque baixo" : "OK"}</td></tr>`).join("")}</tbody></table>`
+    : '<div class="vazio">Nenhum produto cadastrado.</div>';
+  carregarHistorico();
+}
+async function carregarHistorico() {
+  const pid = $("hist-produto").value;
+  const r = await api("/api/stock/movements" + (pid ? "?productId=" + pid : ""));
+  const nomeProd = (id) => { const p = produtosCache.find((x) => x.id === id); return p ? p.name : "(produto excluído)"; };
+  $("estoque-historico").innerHTML = r.movements.length
+    ? `<table><thead><tr><th>Data</th><th>Produto</th><th>Tipo</th><th>Qtd</th><th>Motivo</th></tr></thead><tbody>${
+        r.movements.map((m) => `<tr>
+          <td>${new Date(m.createdAt).toLocaleString("pt-BR")}</td>
+          <td>${esc(nomeProd(m.productId))}</td>
+          <td>${m.type === "entrada" ? "Entrada" : "Saída"}</td>
+          <td>${m.quantity}</td><td>${esc(m.reason)}</td></tr>`).join("")}</tbody></table>`
+    : '<div class="vazio">Nenhuma movimentação registrada.</div>';
+}
+$("hist-produto").addEventListener("change", carregarHistorico);
+$("form-movimento").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const payload = {
+    productId: $("mov-produto").value, type: $("mov-tipo").value,
+    quantity: parseInt($("mov-qtd").value, 10), reason: $("mov-motivo").value,
+  };
+  try {
+    await api("/api/stock/movements", { method: "POST", body: JSON.stringify(payload) });
+    $("movimento-erro").classList.remove("visivel");
+    $("mov-motivo").value = "";
+    carregarEstoque();
+  } catch (err) { mostrarErro("movimento-erro", err.message); }
+});
+
+// ---------------- pedidos (vendas e compras) ----------------
+function opcoesProdutos() {
+  return produtosCache.map((p) => `<option value="${p.id}">${esc(p.name)} (${esc(p.sku)})</option>`).join("");
+}
+
+function linhaItem(tipo) {
+  const div = document.createElement("div");
+  div.className = "item-linha";
+  div.innerHTML = `
+    <div><label>Produto</label><select class="item-produto">${opcoesProdutos()}</select></div>
+    <div><label>Qtd</label><input class="item-qtd" type="number" min="1" step="1" value="1"></div>
+    <div><label>${tipo === "venda" ? "Preço (R$)" : "Custo (R$)"}</label><input class="item-valor" type="number" min="0" step="0.01" value="0"></div>
+    <div><label>Subtotal</label><div class="item-sub">R$ 0,00</div></div>
+    <div><button class="btn perigo pequeno item-remover" type="button">Remover</button></div>`;
+  const prodSel = div.querySelector(".item-produto");
+  const aplicarPreco = () => {
+    const p = produtosCache.find((x) => x.id === prodSel.value);
+    div.querySelector(".item-valor").value = p ? ((tipo === "venda" ? p.priceCents : p.costCents) / 100).toFixed(2) : "0";
+    recalcularPedido(tipo);
+  };
+  prodSel.addEventListener("change", aplicarPreco);
+  div.querySelector(".item-qtd").addEventListener("input", () => recalcularPedido(tipo));
+  div.querySelector(".item-valor").addEventListener("input", () => recalcularPedido(tipo));
+  div.querySelector(".item-remover").addEventListener("click", () => { div.remove(); recalcularPedido(tipo); });
+  aplicarPrecoSemRecalcular(div, tipo);
+  return div;
+}
+function aplicarPrecoSemRecalcular(div, tipo) {
+  const prodSel = div.querySelector(".item-produto");
+  const p = produtosCache.find((x) => x.id === prodSel.value);
+  div.querySelector(".item-valor").value = p ? ((tipo === "venda" ? p.priceCents : p.costCents) / 100).toFixed(2) : "0";
+}
+
+function lerItens(tipo) {
+  return [...document.querySelectorAll("#" + tipo + "-itens .item-linha")].map((linha) => ({
+    productId: linha.querySelector(".item-produto").value,
+    quantity: parseInt(linha.querySelector(".item-qtd").value || "0", 10),
+    unitValueCents: Math.round(parseFloat(linha.querySelector(".item-valor").value || "0") * 100),
+    subtotalCents: 0,
+  })).map((i) => ({ ...i, subtotalCents: i.quantity * i.unitValueCents }));
+}
+
+function recalcularPedido(tipo) {
+  const itens = lerItens(tipo);
+  itens.forEach((item, idx) => {
+    const el = document.querySelectorAll("#" + tipo + "-itens .item-linha .item-sub")[idx];
+    if (el) el.textContent = fmtBRL(item.subtotalCents);
+  });
+  let total = itens.reduce((s, i) => s + i.subtotalCents, 0);
+  if (tipo === "venda") total -= Math.round(parseFloat($("venda-desconto").value || "0") * 100);
+  $(tipo + "-total").textContent = fmtBRL(Math.max(total, 0));
+}
+
+function tabelaPedidos(orders, tipo) {
+  if (!orders.length) return '<div class="vazio">Nenhum pedido encontrado.</div>';
+  const acaoPrincipal = tipo === "venda" ? "attend" : "receive";
+  const rotuloPrincipal = tipo === "venda" ? "Atender" : "Receber";
+  return `<table><thead><tr><th>Nº</th><th>Data</th><th>${tipo === "venda" ? "Cliente" : "Fornecedor"}</th><th>Itens</th><th>Total</th><th>Vencimento</th><th>Situação</th><th></th></tr></thead><tbody>${
+    orders.map((o) => `<tr>
+      <td>${o.number}</td><td>${fmtData(o.createdAt)}</td><td>${esc(o.contactName)}</td>
+      <td>${o.items.map((i) => `${i.quantity}× ${esc(i.productName)}`).join("<br>")}</td>
+      <td>${fmtBRL(o.totalCents)}</td><td>${fmtData(o.dueDate)}</td><td>${badge(o.status)}</td>
+      <td class="acoes">${o.status === "aberto" ? `
+        <button class="btn pequeno" data-pedido="${acaoPrincipal}" data-id="${o.id}" data-tipo="${tipo}" type="button">${rotuloPrincipal}</button>
+        <button class="btn secundario pequeno" data-pedido="${acaoPrincipal}-pago" data-id="${o.id}" data-tipo="${tipo}" type="button">${rotuloPrincipal} (já pago)</button>
+        <button class="btn perigo pequeno" data-pedido="cancel" data-id="${o.id}" data-tipo="${tipo}" type="button">Cancelar</button>`
+      : o.status !== "cancelado" ? `
+        <button class="btn perigo pequeno" data-pedido="cancel" data-id="${o.id}" data-tipo="${tipo}" type="button">Cancelar (estornar)</button>` : ""}
+      </td></tr>`).join("")}</tbody></table>`;
+}
+
+async function acaoPedido(btn) {
+  const tipo = btn.dataset.tipo;
+  const base = tipo === "venda" ? "/api/sales-orders/" : "/api/purchase-orders/";
+  const erroId = tipo === "venda" ? "vendas-erro" : "compras-erro";
+  const acao = btn.dataset.pedido;
+  try {
+    limparErro(erroId);
+    if (acao === "cancel") {
+      if (!confirm("Cancelar este pedido? Se ele já movimentou estoque, o estorno será feito.")) return;
+      await api(base + btn.dataset.id + "/cancel", { method: "POST", body: "{}" });
+    } else {
+      const pago = acao.endsWith("-pago");
+      const verbo = acao.replace("-pago", "");
+      await api(base + btn.dataset.id + "/" + verbo, {
+        method: "POST",
+        body: JSON.stringify(pago ? { paidNow: true } : {}),
+      });
+    }
+  } catch (err) { mostrarErro(erroId, err.message); }
+  if (tipo === "venda") carregarVendas(); else carregarCompras();
+}
+
+function ligarAcoesPedidos() {
+  document.querySelectorAll("[data-pedido]").forEach((b) =>
+    b.addEventListener("click", () => acaoPedido(b)));
+}
+
+// ----- vendas -----
+async function carregarVendas() {
+  const [prod, cont, ord, _cat] = await Promise.all([
+    api("/api/products"), api("/api/contacts?type=cliente"),
+    api("/api/sales-orders"), carregarCategorias(),
+  ]);
+  produtosCache = prod.products; contatosCache = cont.contacts;
+  $("venda-cliente").innerHTML = cont.contacts.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")
+    || '<option value="">Cadastre um cliente primeiro</option>';
+  if (!$("venda-itens").children.length) $("venda-itens").appendChild(linhaItem("venda"));
+  if (!$("venda-vencimento").value) $("venda-vencimento").value = hojeISO();
+  recalcularPedido("venda");
+  $("vendas-lista").innerHTML = tabelaPedidos(ord.orders, "venda");
+  ligarAcoesPedidos();
+}
+$("venda-add-item").addEventListener("click", () => { $("venda-itens").appendChild(linhaItem("venda")); recalcularPedido("venda"); });
+$("venda-desconto").addEventListener("input", () => recalcularPedido("venda"));
+$("form-venda").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const itens = lerItens("venda")
+    .filter((i) => i.productId && i.quantity > 0)
+    .map(({ productId, quantity, unitValueCents }) => ({ productId, quantity, unitValueCents }));
+  try {
+    limparErro("venda-erro");
+    await api("/api/sales-orders", {
+      method: "POST",
+      body: JSON.stringify({
+        contactId: $("venda-cliente").value,
+        items: itens,
+        discountCents: Math.round(parseFloat($("venda-desconto").value || "0") * 100),
+        dueDate: $("venda-vencimento").value,
+        paymentMethod: $("venda-forma").value,
+        category: $("venda-categoria").value,
+      }),
+    });
+    $("venda-itens").innerHTML = ""; $("venda-desconto").value = "0";
+    carregarVendas();
+  } catch (err) { mostrarErro("venda-erro", err.message); }
+});
+
+// ----- compras -----
+async function carregarCompras() {
+  const [prod, cont, ord, _cat] = await Promise.all([
+    api("/api/products"), api("/api/contacts?type=fornecedor"),
+    api("/api/purchase-orders"), carregarCategorias(),
+  ]);
+  produtosCache = prod.products; contatosCache = cont.contacts;
+  $("compra-fornecedor").innerHTML = cont.contacts.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")
+    || '<option value="">Cadastre um fornecedor primeiro</option>';
+  if (!$("compra-itens").children.length) $("compra-itens").appendChild(linhaItem("compra"));
+  if (!$("compra-vencimento").value) $("compra-vencimento").value = hojeISO();
+  recalcularPedido("compra");
+  $("compras-lista").innerHTML = tabelaPedidos(ord.orders, "compra");
+  ligarAcoesPedidos();
+}
+$("compra-add-item").addEventListener("click", () => { $("compra-itens").appendChild(linhaItem("compra")); recalcularPedido("compra"); });
+$("form-compra").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const itens = lerItens("compra")
+    .filter((i) => i.productId && i.quantity > 0)
+    .map(({ productId, quantity, unitValueCents }) => ({ productId, quantity, unitValueCents }));
+  try {
+    limparErro("compra-erro");
+    await api("/api/purchase-orders", {
+      method: "POST",
+      body: JSON.stringify({
+        contactId: $("compra-fornecedor").value,
+        items: itens,
+        dueDate: $("compra-vencimento").value,
+        paymentMethod: $("compra-forma").value,
+        category: $("compra-categoria").value,
+      }),
+    });
+    $("compra-itens").innerHTML = "";
+    carregarCompras();
+  } catch (err) { mostrarErro("compra-erro", err.message); }
+});
+
+// ---------------- financeiro ----------------
+let finTipo = "";
+async function carregarFinanceiro() {
+  await Promise.all([carregarCategorias(), carregarContatosFinanceiro()]);
+  if (!$("fluxo-de").value || !$("fluxo-ate").value) {
+    const hoje = hojeISO();
+    $("fluxo-de").value = hoje.slice(0, 7) + "-01";
+    $("fluxo-ate").value = hoje;
+    $("conta-vencimento").value = hoje;
+  }
+  await Promise.all([carregarFluxo(), carregarContas()]);
+}
+async function carregarContatosFinanceiro() {
+  const r = await api("/api/contacts");
+  contatosCache = r.contacts;
+  $("conta-contato").innerHTML = '<option value="">—</option>' +
+    r.contacts.map((c) => `<option value="${c.id}">${esc(c.name)} (${c.type === "cliente" ? "cliente" : "fornecedor"})</option>`).join("");
+}
+async function carregarFluxo() {
+  const f = await api(`/api/finance/cashflow?from=${$("fluxo-de").value}&to=${$("fluxo-ate").value}`);
+  $("fluxo-entradas").textContent = fmtBRL(f.entradasRealizadasCents);
+  $("fluxo-saidas").textContent = fmtBRL(f.saidasRealizadasCents);
+  $("fluxo-saldo").textContent = fmtBRL(f.saldoRealizadoCents);
+  $("fluxo-receber").textContent = fmtBRL(f.aReceberCents);
+  $("fluxo-pagar").textContent = fmtBRL(f.aPagarCents);
+  $("fluxo-projetado").textContent = fmtBRL(f.saldoProjetadoCents);
+}
+$("form-fluxo").addEventListener("submit", async (e) => { e.preventDefault(); carregarFluxo(); });
+
+async function carregarContas() {
+  const qs = new URLSearchParams();
+  if (finTipo) qs.set("kind", finTipo);
+  const status = $("fin-status").value;
+  if (status && status !== "todas") qs.set("filter", status);
+  const r = await api("/api/finance/bills" + (qs.toString() ? "?" + qs.toString() : ""));
+  window._contas = r.bills;
+  $("financeiro-lista").innerHTML = r.bills.length
+    ? `<table><thead><tr><th>Tipo</th><th>Descrição</th><th>Contato</th><th>Categoria</th><th>Vencimento</th><th>Valor</th><th>Pago</th><th>Restante</th><th>Situação</th><th></th></tr></thead><tbody>${
+        r.bills.map((b) => `<tr>
+          <td>${b.kind === "receber" ? "A receber" : "A pagar"}</td>
+          <td>${esc(b.description)}</td><td>${esc(b.contactName)}</td><td>${esc(b.category)}</td>
+          <td>${fmtData(b.dueDate)}</td><td>${fmtBRL(b.amountCents)}</td>
+          <td>${fmtBRL(b.paidCents)}</td><td><strong>${fmtBRL(b.remainingCents)}</strong></td>
+          <td>${badge(b.status)}</td>
+          <td class="acoes">${b.status !== "baixada"
+            ? `<button class="btn pequeno" data-baixar="${b.id}" type="button">Baixar</button>` : ""}</td></tr>`).join("")}</tbody></table>`
+    : '<div class="vazio">Nenhuma conta encontrada.</div>';
+  document.querySelectorAll("[data-baixar]").forEach((btn) =>
+    btn.addEventListener("click", () => abrirBaixa(btn.dataset.baixar)));
+}
+document.querySelectorAll("#fin-tipos button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#fin-tipos button").forEach((b) => b.classList.remove("ativo"));
+    btn.classList.add("ativo");
+    finTipo = btn.dataset.tipo;
+    carregarContas();
+  });
+});
+$("fin-status").addEventListener("change", carregarContas);
+
+function abrirBaixa(id) {
+  const b = (window._contas || []).find((x) => x.id === id);
+  if (!b) return;
+  $("baixa-id").value = b.id;
+  $("baixa-descricao").textContent =
+    `${b.kind === "receber" ? "A receber" : "A pagar"}: ${b.description} — restante de ${fmtBRL(b.remainingCents)} (vencimento ${fmtData(b.dueDate)}).`;
+  $("baixa-valor").value = (b.remainingCents / 100).toFixed(2);
+  $("baixa-data").value = hojeISO();
+  $("baixa-forma").value = b.paymentMethod;
+  limparErro("baixa-erro");
+  $("baixa-painel").classList.remove("oculto");
+  $("baixa-painel").scrollIntoView({ behavior: "smooth", block: "center" });
+}
+$("baixa-cancelar").addEventListener("click", () => $("baixa-painel").classList.add("oculto"));
+$("form-baixa").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    limparErro("baixa-erro");
+    await api("/api/finance/bills/" + $("baixa-id").value + "/payments", {
+      method: "POST",
+      body: JSON.stringify({
+        amountCents: Math.round(parseFloat($("baixa-valor").value || "0") * 100),
+        date: $("baixa-data").value,
+        paymentMethod: $("baixa-forma").value,
+      }),
+    });
+    $("baixa-painel").classList.add("oculto");
+    await Promise.all([carregarContas(), carregarFluxo()]);
+  } catch (err) { mostrarErro("baixa-erro", err.message); }
+});
+$("form-conta").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    limparErro("conta-erro");
+    await api("/api/finance/bills", {
+      method: "POST",
+      body: JSON.stringify({
+        kind: $("conta-tipo").value,
+        description: $("conta-descricao").value,
+        contactId: $("conta-contato").value || null,
+        category: $("conta-categoria").value,
+        amountCents: Math.round(parseFloat($("conta-valor").value || "0") * 100),
+        dueDate: $("conta-vencimento").value,
+        paymentMethod: $("conta-forma").value,
+      }),
+    });
+    $("conta-descricao").value = ""; $("conta-valor").value = "";
+    await Promise.all([carregarContas(), carregarFluxo()]);
+  } catch (err) { mostrarErro("conta-erro", err.message); }
+});
+
+// ---------------- relatórios (Fase 4) ----------------
+async function carregarRelatorios() {
+  if (!$("rel-de").value || !$("rel-ate").value) {
+    const hoje = hojeISO();
+    $("rel-de").value = hoje.slice(0, 7) + "-01";
+    $("rel-ate").value = hoje;
+  }
+  const qs = `?from=${$("rel-de").value}&to=${$("rel-ate").value}`;
+  const [vendas, fin, est, dre] = await Promise.all([
+    api("/api/reports/sales" + qs),
+    api("/api/reports/finance" + qs),
+    api("/api/reports/stock" + qs),
+    api("/api/reports/dre" + qs),
+  ]);
+
+  // Vendas
+  $("rel-vendas-total").textContent = fmtBRL(vendas.totalCents);
+  $("rel-vendas-pedidos").textContent = vendas.ordersCount;
+  $("rel-vendas-ticket").textContent = fmtBRL(vendas.avgTicketCents);
+  $("rel-vendas-cliente").innerHTML = vendas.byContact.length
+    ? `<table><thead><tr><th>Cliente</th><th>Pedidos</th><th>Total</th></tr></thead><tbody>${
+        vendas.byContact.map((c) => `<tr><td>${esc(c.contactName)}</td><td>${c.ordersCount}</td><td>${fmtBRL(c.totalCents)}</td></tr>`).join("")}</tbody></table>`
+    : '<div class="vazio">Nenhuma venda atendida no período.</div>';
+  $("rel-vendas-produto").innerHTML = vendas.byProduct.length
+    ? `<table><thead><tr><th>Produto</th><th>SKU</th><th>Quantidade</th><th>Total</th></tr></thead><tbody>${
+        vendas.byProduct.map((p) => `<tr><td>${esc(p.productName)}</td><td>${esc(p.sku)}</td><td>${p.quantity}</td><td>${fmtBRL(p.totalCents)}</td></tr>`).join("")}</tbody></table>`
+    : '<div class="vazio">Nenhum item vendido no período.</div>';
+
+  // Financeiro
+  $("rel-fin-recebido").textContent = fmtBRL(fin.realized.recebidoCents);
+  $("rel-fin-pago").textContent = fmtBRL(fin.realized.pagoCents);
+  $("rel-fin-saldo").textContent = fmtBRL(fin.realized.saldoCents);
+  const tabelaSituacao = (rows) =>
+    `<table><thead><tr><th>Situação</th><th>Contas</th><th>Valor</th><th>Em aberto</th></tr></thead><tbody>${
+      rows.map((r) => `<tr><td>${badge(r.status)}</td><td>${r.count}</td><td>${fmtBRL(r.amountCents)}</td><td>${fmtBRL(r.remainingCents)}</td></tr>`).join("")}</tbody></table>`;
+  $("rel-fin-receber-situacao").innerHTML = tabelaSituacao(fin.receberByStatus);
+  $("rel-fin-pagar-situacao").innerHTML = tabelaSituacao(fin.pagarByStatus);
+  $("rel-fin-categoria").innerHTML = fin.byCategory.length
+    ? `<table><thead><tr><th>Categoria</th><th>A receber</th><th>Recebido</th><th>A pagar</th><th>Pago</th></tr></thead><tbody>${
+        fin.byCategory.map((c) => `<tr><td>${esc(c.category)}</td><td>${fmtBRL(c.receberAmountCents)}</td><td>${fmtBRL(c.receberPaidCents)}</td><td>${fmtBRL(c.pagarAmountCents)}</td><td>${fmtBRL(c.pagarPaidCents)}</td></tr>`).join("")}</tbody></table>`
+    : '<div class="vazio">Nenhuma conta lançada.</div>';
+
+  // Estoque
+  $("rel-est-saldo").textContent = est.totals.balance;
+  $("rel-est-custo").textContent = fmtBRL(est.totals.costValueCents);
+  $("rel-est-venda").textContent = fmtBRL(est.totals.priceValueCents);
+  $("rel-est-posicao").innerHTML = est.positions.length
+    ? `<table><thead><tr><th>Produto</th><th>SKU</th><th>Saldo</th><th>Mínimo</th><th>Valor a custo</th><th>Valor a preço de venda</th></tr></thead><tbody>${
+        est.positions.map((p) => `<tr><td>${esc(p.productName)}</td><td>${esc(p.sku)}</td><td><strong>${p.balance}</strong> ${esc(p.unit)}</td><td>${p.minStock}</td><td>${fmtBRL(p.costValueCents)}</td><td>${fmtBRL(p.priceValueCents)}</td></tr>`).join("")}</tbody></table>`
+    : '<div class="vazio">Nenhum produto cadastrado.</div>';
+  $("rel-est-parados").innerHTML = est.idle.length
+    ? `<table><thead><tr><th>Produto</th><th>SKU</th><th>Saldo</th><th>Última saída</th></tr></thead><tbody>${
+        est.idle.map((p) => `<tr><td>${esc(p.productName)}</td><td>${esc(p.sku)}</td><td>${p.balance} ${esc(p.unit)}</td><td>${p.lastExitDate ? fmtData(p.lastExitDate) : "—"}</td></tr>`).join("")}</tbody></table>`
+    : '<div class="vazio">Todos os produtos tiveram saída no período.</div>';
+
+  // DRE simplificado
+  const tabelaDRE = (rows, total) => rows.length
+    ? `<table><thead><tr><th>Categoria</th><th>Valor</th></tr></thead><tbody>${
+        rows.map((r) => `<tr><td>${esc(r.category)}</td><td>${fmtBRL(r.totalCents)}</td></tr>`).join("")}
+        <tr><td><strong>Total</strong></td><td><strong>${fmtBRL(total)}</strong></td></tr></tbody></table>`
+    : '<div class="vazio">Nada realizado no período.</div>';
+  $("rel-dre-receitas").innerHTML = tabelaDRE(dre.receitas, dre.totalReceitasCents);
+  $("rel-dre-despesas").innerHTML = tabelaDRE(dre.despesas, dre.totalDespesasCents);
+  $("rel-dre-resultado").textContent = fmtBRL(dre.resultadoCents);
+}
+$("form-relatorios").addEventListener("submit", async (e) => { e.preventDefault(); carregarRelatorios(); });
+
+// CSV com o token da sessão (o link direto não mandaria o cabeçalho).
+async function baixarCsv(tipo) {
+  const qs = new URLSearchParams({ from: $("rel-de").value, to: $("rel-ate").value });
+  const res = await fetch(`/api/reports/${tipo}.csv?${qs}`, {
+    headers: { Authorization: "Bearer " + token() },
+  });
+  if (!res.ok) return;
+  const blob = await res.blob();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `giro-relatorio-${tipo}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(a.href);
+}
+document.querySelectorAll("[data-csv]").forEach((btn) =>
+  btn.addEventListener("click", () => baixarCsv(btn.dataset.csv)));
+
+// ---------------- planos (Fase 3) ----------------
+const STATUS_ASSINATURA = { ativa: "Ativa", inadimplente: "Inadimplente", cancelada: "Cancelada" };
+function barraUso(rotulo, usado, limite) {
+  if (limite === null) {
+    return `<div class="uso"><div class="uso-topo"><span>${rotulo}</span><strong>${usado} · ilimitado</strong></div><div class="uso-barra"><div style="width:6%"></div></div></div>`;
+  }
+  const pct = Math.max(2, Math.min(100, Math.round((usado / limite) * 100)));
+  return `<div class="uso"><div class="uso-topo"><span>${rotulo}</span><strong>${usado} de ${limite}</strong></div><div class="uso-barra"><div class="${usado >= limite ? "cheio" : ""}" style="width:${pct}%"></div></div></div>`;
+}
+async function carregarPlanos() {
+  limparErro("planos-erro");
+  const b = await api("/api/billing");
+  const atual = b.plans.find((p) => p.id === b.plan) || b.plans[0];
+  $("plano-atual-nome").textContent = atual.name;
+  $("plano-atual-status").innerHTML =
+    `<span class="situacao ${b.status === "ativa" ? "baixada" : b.status === "inadimplente" ? "vencida" : ""}">${esc(STATUS_ASSINATURA[b.status] || b.status)}</span>`;
+
+  let aviso = "";
+  const params = new URLSearchParams(location.search);
+  if (params.get("billing") === "sucesso") {
+    aviso += `<div class="alerta">Pagamento concluído no Stripe. Se o plano ainda não mudou nesta tela, aguarde alguns segundos: a confirmação chega pelo webhook.</div>`;
+  }
+  if (params.get("billing") === "cancelado") {
+    aviso += `<div class="alerta">Assinatura não concluída no checkout — nenhum valor foi cobrado.</div>`;
+  }
+  if (params.get("billing")) history.replaceState(null, "", location.pathname);
+  if (!b.stripeConfigured) {
+    aviso += `<div class="alerta"><strong>Cobrança não configurada:</strong> este ambiente está sem as chaves do Stripe, então assinar e gerenciar a assinatura estão desligados. Os limites dos planos continuam valendo no servidor.</div>`;
+  }
+  if (b.status === "inadimplente") {
+    aviso += `<div class="alerta" style="background:var(--perigo-fundo); color:var(--perigo)"><strong>Assinatura inadimplente.</strong> Novos cadastros estão bloqueados até regularizar o pagamento${b.hasStripeCustomer ? " — use o botão Gerenciar assinatura" : ""}.</div>`;
+  }
+  if (b.status === "cancelada") {
+    aviso += `<div class="alerta"><strong>Assinatura cancelada.</strong> A empresa está no plano Grátis, com os limites dele.</div>`;
+  }
+  $("planos-aviso").innerHTML = aviso;
+
+  const L = atual.limits;
+  $("plano-uso").innerHTML =
+    barraUso("Produtos", b.usage.products, L.products) +
+    barraUso("Pedidos de venda no mês", b.usage.salesOrdersMonth, L.salesOrdersPerMonth) +
+    barraUso("Usuários", b.usage.users, L.users);
+
+  $("plano-portal").classList.toggle("oculto", !(b.hasStripeCustomer && eu.role === "dono"));
+
+  $("planos-cartoes").innerHTML = b.plans.map((p) => {
+    const ehAtual = p.id === b.plan;
+    const fmtLimite = (v) => (v === null ? "ilimitado" : v);
+    const limites = [
+      `Produtos: ${fmtLimite(p.limits.products)}`,
+      `Pedidos de venda/mês: ${fmtLimite(p.limits.salesOrdersPerMonth)}`,
+      `Usuários: ${fmtLimite(p.limits.users)}`,
+    ];
+    const preco = p.priceCents === 0 ? "R$ 0" : fmtBRL(p.priceCents) + "/mês";
+    let botao;
+    if (ehAtual) {
+      botao = `<button class="btn fantasma" type="button" disabled>Plano atual</button>`;
+    } else if (p.id === "gratis") {
+      botao = `<button class="btn fantasma" type="button" disabled>Para voltar ao Grátis, cancele no portal</button>`;
+    } else if (!b.stripeConfigured) {
+      botao = `<button class="btn" type="button" disabled>Cobrança não configurada</button>`;
+    } else if (eu.role !== "dono") {
+      botao = `<button class="btn" type="button" disabled>Só o dono assina</button>`;
+    } else {
+      botao = `<button class="btn" type="button" data-assinar="${p.id}">${b.plan === "gratis" ? "Assinar o " + esc(p.name) : "Mudar para o " + esc(p.name)}</button>`;
+    }
+    return `<div class="cartao plano-cartao ${ehAtual ? "atual" : ""}">
+      <div class="rotulo">${esc(p.name)}${ehAtual ? " · plano atual" : ""}</div>
+      <div class="preco">${preco}</div>
+      <ul>${limites.map((l) => `<li>${l}</li>`).join("")}</ul>
+      ${botao}</div>`;
+  }).join("");
+  document.querySelectorAll("[data-assinar]").forEach((btn) =>
+    btn.addEventListener("click", () => assinarPlano(btn.dataset.assinar)));
+}
+async function assinarPlano(plano) {
+  try {
+    limparErro("planos-erro");
+    const r = await api("/api/billing/checkout", { method: "POST", body: JSON.stringify({ plano }) });
+    window.location.href = r.url;
+  } catch (err) { mostrarErro("planos-erro", err.message); }
+}
+$("plano-portal").addEventListener("click", async () => {
+  try {
+    limparErro("planos-erro");
+    const r = await api("/api/billing/portal", { method: "POST", body: "{}" });
+    window.location.href = r.url;
+  } catch (err) { mostrarErro("planos-erro", err.message); }
+});
+
+// ---------------- equipe ----------------
+async function carregarEquipe() {
+  const r = await api("/api/users");
+  $("equipe-lista").innerHTML = `<table><thead><tr><th>Nome</th><th>E-mail</th><th>Papel</th></tr></thead><tbody>${
+    r.users.map((u) => `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${u.role === "dono" ? "Dono" : "Funcionário"}</td></tr>`).join("")
+  }</tbody></table>`;
+}
+$("form-funcionario").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await api("/api/users", {
+      method: "POST",
+      body: JSON.stringify({ name: $("func-nome").value, email: $("func-email").value, password: $("func-senha").value }),
+    });
+    $("form-funcionario").reset();
+    $("funcionario-erro").classList.remove("visivel");
+    carregarEquipe();
+  } catch (err) { mostrarErro("funcionario-erro", err.message); }
+});
+
+// ---------------- boot ----------------
+(async () => {
+  if (!token()) return;
+  try {
+    const r = await api("/api/auth/me");
+    eu = r.user; empresa = r.company;
+    montarApp();
+  } catch (_) {
+    localStorage.removeItem("giro_token");
+  }
+})();
+</script>
+</body>
+</html>
