@@ -1,4 +1,4 @@
-# Giro — SaaS de gestão para pequenos negócios
+# Engatha — SaaS de gestão para pequenos negócios
 
 Sistema de gestão web no modelo ERP: cada empresa tem a sua conta isolada,
 com usuários e papéis, cadastro de produtos e contatos, controle de estoque
@@ -106,7 +106,7 @@ mesmo evento recebido duas vezes é aplicado uma vez só.
 | `STRIPE_WEBHOOK_SECRET` | Segredo do endpoint de webhook (`whsec_...`). Com ele, a assinatura de cada evento é verificada; sem ele, os eventos são lidos como JSON (só para desenvolvimento local). |
 | `STRIPE_PRICE_ESSENCIAL` | Id do preço recorrente do plano Essencial (`price_...`).               |
 | `STRIPE_PRICE_PRO`    | Id do preço recorrente do plano Pro (`price_...`).                       |
-| `PUBLIC_BASE_URL`     | URL pública do Giro, usada nos retornos do checkout e do portal. Padrão: `http://localhost:3000`. |
+| `PUBLIC_BASE_URL`     | URL pública do Engatha, usada nos retornos do checkout e do portal. Padrão: `http://localhost:3000`. |
 | `PORT`                | Porta do servidor. Padrão: `3000`.                                       |
 
 Sem `STRIPE_SECRET_KEY`, o servidor sobe normalmente com a cobrança
@@ -117,10 +117,10 @@ Planos mostra "cobrança não configurada" e checkout/portal respondem
 ### Como criar os produtos e preços de teste no Stripe
 
 1. Entre no painel do Stripe com o **modo teste** ligado.
-2. Em **Catálogo de produtos**, crie o produto "Giro Essencial" e, dentro
+2. Em **Catálogo de produtos**, crie o produto "Engatha Essencial" e, dentro
    dele, um preço recorrente mensal de **R$ 49,00**. Copie o id do preço
    (`price_...`) para `STRIPE_PRICE_ESSENCIAL`.
-3. Repita para o produto "Giro Pro", com preço recorrente mensal de
+3. Repita para o produto "Engatha Pro", com preço recorrente mensal de
    **R$ 119,00**, e copie o id para `STRIPE_PRICE_PRO`.
 4. Em **Desenvolvedores → Chaves de API**, copie a chave secreta de teste
    para `STRIPE_SECRET_KEY` (arquivo `.env` local ou variáveis do serviço
@@ -157,24 +157,71 @@ Testes: `npm test`.
 Com Docker:
 
 ```bash
-docker build -t giro .
-docker run -p 3000:3000 giro
+docker build -t engatha .
+docker run -p 3000:3000 engatha
 ```
 
 As variáveis de ambiente da tabela de cobrança (seção acima) são passadas
 com `-e` no `docker run` ou configuradas no serviço de hospedagem.
+
+## Persistência em PostgreSQL (Supabase)
+
+Por padrão, os dados vivem em memória: reiniciou o servidor, voltou do
+zero — é o suficiente para desenvolvimento e para os testes. No serviço
+publicado, a persistência é ligada pela variável de ambiente
+`DATABASE_URL`, apontando para o PostgreSQL do Supabase:
+
+- **Boot**: antes de ouvir, o servidor cria a tabela `engatha_state` (se
+  não existir) e restaura o estado gravado nela. Se a variável estiver
+  definida e a conexão falhar, o boot para com o erro no log — o
+  serviço nunca sobe "fingindo" que está persistindo.
+- **O que é gravado**: o estado inteiro da aplicação — empresas,
+  usuários e sessões, produtos, contatos, movimentações de estoque,
+  pedidos de venda e de compra, contas e baixas, categorias em uso,
+  plano/assinatura de cada empresa e os eventos do Stripe já
+  processados — como um snapshot JSON numa única linha da tabela
+  (`id = 1`, coluna `data` em `jsonb`).
+- **Quando grava**: fora do caminho da requisição. Cada mutação
+  bem-sucedida (`POST`/`PUT`/`PATCH`/`DELETE` em `/api/*` com resposta
+  2xx) agenda um salvamento com debounce curto; salvamentos são
+  serializados (nunca dois ao mesmo tempo) e, se um pedido novo chega
+  durante uma gravação, o estado é gravado de novo ao final. Falha ao
+  gravar aparece no log e o serviço segue em memória. No encerramento
+  (SIGTERM, o sinal de parada do Render), um salvamento final é feito
+  antes de sair.
+- **Conferência**: `GET /api/health` informa o modo ativo em
+  `"persistence"`: `"postgres"` ou `"memory"`.
+
+### Como ligar no Render (com o Supabase)
+
+1. No Supabase, abra o projeto → **Project Settings → Database →
+   Connection string** e copie a string do **Session pooler** (porta
+   5432) — é a indicada para um servidor de pé o tempo todo, como o do
+   Render.
+2. No Render, abra o serviço do Engatha → **Environment** e adicione a
+   variável `DATABASE_URL` com essa string.
+3. Faça um novo deploy (ou reinicie o serviço). No log de boot aparece
+   a linha de persistência Postgres e o `/api/health` passa a responder
+   `"persistence": "postgres"`.
+4. Para validar: cadastre uma empresa, force um redeploy e entre de
+   novo — os dados continuam lá.
+
+Sem `DATABASE_URL`, nada muda: memória pura, como em desenvolvimento.
 
 ## Tecnologias
 
 - Node.js + TypeScript
 - Fastify (API) e `@fastify/static` (front servido pelo mesmo servidor)
 - Stripe (SDK oficial) para checkout, portal do cliente e webhooks
+- PostgreSQL (driver `pg`) para a persistência opcional por snapshot,
+  ligada pela variável `DATABASE_URL` — pensada para o Supabase
 - Front em HTML/CSS/JavaScript puro, sem CDN, num único arquivo
 - Testes com `node:test`
 - Hash de senha com `scrypt` da biblioteca padrão do Node
 
-Os dados ficam numa camada de store isolada (`src/store.ts`), para a troca
-por PostgreSQL não exigir mudanças nas rotas.
+Os dados ficam numa camada de store isolada (`src/store.ts`); a
+persistência grava snapshots dessa store (seção "Persistência em
+PostgreSQL" acima), sem que as rotas conheçam o banco.
 
 ## API (resumo)
 
@@ -216,14 +263,16 @@ src/
   auth.ts    hash de senha e tokens de sessão
   store.ts   camada de dados, sempre filtrada por empresa
   billing.ts Stripe atrás de uma interface (real ou desligado, por ambiente)
+  persistence.ts snapshot do estado em PostgreSQL (Supabase), via DATABASE_URL
   server.ts  rotas da API e servidor de arquivos
 public/
   index.html telas de login/cadastro e do app logado
 test/
-  giro.test.ts       autenticação, papéis, isolamento e regras de estoque
-  giro-fase2.test.ts vendas, compras, financeiro, fluxo de caixa e dashboard
-  giro-fase3.test.ts planos, limites, webhooks do Stripe e inadimplência
-  giro-fase4.test.ts relatórios, DRE simplificado, CSV e isolamento
+  engatha.test.ts       autenticação, papéis, isolamento e regras de estoque
+  engatha-fase2.test.ts vendas, compras, financeiro, fluxo de caixa e dashboard
+  engatha-fase3.test.ts planos, limites, webhooks do Stripe e inadimplência
+  engatha-fase4.test.ts relatórios, DRE simplificado, CSV e isolamento
+  engatha-persistencia.test.ts round-trip serialize→restore e modo memória
 Dockerfile           imagem de produção (Node 20)
 ```
 
@@ -233,9 +282,11 @@ Dockerfile           imagem de produção (Node 20)
   toda consulta da store filtra por ele; não existe caminho de leitura ou
   escrita sem a empresa do usuário logado. Registro de outra empresa é
   tratado como inexistente (404), sem vazar nem a existência dele.
-- **Store isolada** — `src/store.ts` concentra os dados (hoje em memória)
+- **Store isolada** — `src/store.ts` concentra os dados em memória,
   atrás de métodos por domínio; as rotas de `src/server.ts` não conhecem
-  a implementação, o que permite trocar a persistência sem reescrevê-las.
+  a implementação. A persistência (`src/persistence.ts`) usa os métodos
+  `serialize()`/`restore()` da própria store para gravar e restaurar o
+  snapshot em PostgreSQL — nenhuma rota precisou mudar.
 - **Regras no servidor** — totais de pedido, baixas, limites de plano e
   os números dos relatórios são calculados no servidor; o front só
   apresenta e confere de novo ao salvar.
@@ -245,8 +296,6 @@ Dockerfile           imagem de produção (Node 20)
 
 ## Roadmap
 
-- **Persistência em PostgreSQL (Supabase)** — trocar a store em memória
-  pelo banco, mantendo as rotas e os testes.
 - Emissão de notas fiscais (NF-e/NFC-e), frente de caixa (PDV), produção
   e ordens de serviço, integrações com marketplaces e e-commerces,
   logística e etiquetas, múltiplos depósitos, API pública própria e app

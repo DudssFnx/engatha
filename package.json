@@ -1,8 +1,8 @@
 {
-  "name": "giro",
+  "name": "engatha",
   "version": "0.1.0",
   "private": true,
-  "description": "Giro — SaaS de gestão para pequenos negócios: cadastros, estoque, vendas e financeiro com contas isoladas por empresa e planos por assinatura",
+  "description": "Engatha — SaaS de gestão para pequenos negócios: cadastros, estoque, vendas e financeiro com contas isoladas por empresa e planos por assinatura",
   "type": "module",
   "engines": {
     "node": ">=20"
@@ -11,15 +11,17 @@
     "build": "tsc",
     "dev": "tsx watch src/server.ts",
     "start": "node dist/server.js",
-    "test": "node --import tsx --test test/giro.test.ts test/giro-fase2.test.ts test/giro-fase3.test.ts test/giro-fase4.test.ts"
+    "test": "node --import tsx --test test/engatha.test.ts test/engatha-fase2.test.ts test/engatha-fase3.test.ts test/engatha-fase4.test.ts test/engatha-persistencia.test.ts"
   },
   "dependencies": {
     "@fastify/static": "^8.2.0",
     "fastify": "^5.2.1",
+    "pg": "^8.23.1",
     "stripe": "^23.4.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.5",
+    "@types/pg": "^8.23.1",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3"
   }
