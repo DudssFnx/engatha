@@ -2,7 +2,7 @@
   "name": "engatha",
   "version": "0.1.0",
   "private": true,
-  "description": "Engatha — SaaS de gestão para pequenos negócios: cadastros, estoque, vendas e financeiro com contas isoladas por empresa e planos por assinatura",
+  "description": "Engatha \u2014 SaaS de gest\u00e3o para pequenos neg\u00f3cios: cadastros, estoque, vendas e financeiro com contas isoladas por empresa e planos por assinatura",
   "type": "module",
   "engines": {
     "node": ">=20"
@@ -11,7 +11,7 @@
     "build": "tsc",
     "dev": "tsx watch src/server.ts",
     "start": "node dist/server.js",
-    "test": "node --import tsx --test test/engatha.test.ts test/engatha-fase2.test.ts test/engatha-fase3.test.ts test/engatha-fase4.test.ts test/engatha-persistencia.test.ts"
+    "test": "node --import tsx --test test/engatha.test.ts test/engatha-fase2.test.ts test/engatha-fase3.test.ts test/engatha-fase4.test.ts test/engatha-persistencia.test.ts test/engatha-permissoes.test.ts"
   },
   "dependencies": {
     "@fastify/static": "^8.2.0",
