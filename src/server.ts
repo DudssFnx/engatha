@@ -540,7 +540,7 @@ export function buildApp(
     const q = req.query as Record<string, string>;
     if (
       q.status !== undefined &&
-      !["aberto", "atendido", "cancelado"].includes(q.status)
+      !["aberto", "separando", "atendido", "enviado", "entregue", "cancelado"].includes(q.status)
     ) {
       return invalid(reply);
     }
@@ -583,6 +583,34 @@ export function buildApp(
     const order = store.getSalesOrder(req.user!.companyId, id);
     if (!order) return reply.code(404).send({ error: "nao_encontrado" });
     reply.send({ ...order, bill: resumoConta(req, order.billId, "financeiro.receber") });
+  });
+
+  app.put("/api/sales-orders/:id/stage", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "vendas.atender")) return semPermissao(reply);
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const stage = body.stage;
+    if (
+      typeof stage !== "string" ||
+      !["aberto", "separando", "enviado", "entregue"].includes(stage)
+    ) {
+      return invalid(reply);
+    }
+    const r = store.setSalesOrderStage(
+      req.user!.companyId,
+      id,
+      stage as "aberto" | "separando" | "enviado" | "entregue",
+    );
+    if (!r.ok) return reply.code(r.status).send({ error: r.error });
+    reply.send(r.value);
+  });
+
+  app.post("/api/sales-orders/:id/duplicate", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "vendas.criar")) return semPermissao(reply);
+    const { id } = req.params as { id: string };
+    const r = store.duplicateSalesOrder(req.user!.companyId, req.user!.id, id);
+    if (!r.ok) return reply.code(r.status).send({ error: r.error });
+    reply.code(201).send(r.value);
   });
 
   // Resumo da conta gerada pelo pedido (só para quem tem o módulo do tipo).
@@ -677,6 +705,14 @@ export function buildApp(
     const order = store.getPurchaseOrder(req.user!.companyId, id);
     if (!order) return reply.code(404).send({ error: "nao_encontrado" });
     reply.send({ ...order, bill: resumoConta(req, order.billId, "financeiro.pagar") });
+  });
+
+  app.post("/api/purchase-orders/:id/duplicate", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "compras.criar")) return semPermissao(reply);
+    const { id } = req.params as { id: string };
+    const r = store.duplicatePurchaseOrder(req.user!.companyId, req.user!.id, id);
+    if (!r.ok) return reply.code(r.status).send({ error: r.error });
+    reply.code(201).send(r.value);
   });
 
   app.post("/api/purchase-orders/:id/receive", { preHandler: requireAuth }, async (req, reply) => {
