@@ -80,6 +80,18 @@
   .perms-subs label{display:flex; align-items:center; gap:8px; cursor:pointer; min-height:32px; color:var(--texto)}
   .perms-arvore input[type="checkbox"]{width:20px; height:20px; accent-color:var(--destaque); flex:none}
   .erro.visivel{display:block}
+  .combo{position:relative}
+  .combo-lista{position:absolute; left:0; right:0; top:calc(100% + 4px); background:var(--superficie); border:1px solid var(--borda); border-radius:10px; box-shadow:0 12px 28px rgba(43,38,32,.2); max-height:240px; overflow-y:auto; z-index:45; padding:4px}
+  .combo-lista .busca-item{color:var(--texto)}
+  .item-estoque{font-size:12px; color:var(--texto-suave); margin-top:4px; min-height:15px}
+  .item-estoque.alerta{color:var(--perigo); font-weight:700}
+  .situacao.separando{background:var(--aviso-fundo); color:var(--aviso-texto); border-color:var(--aviso-fundo)}
+  .situacao.enviado{background:#e9dfc9; color:var(--secundaria); border-color:#e9dfc9}
+  .situacao.entregue{background:var(--secundaria); color:var(--sobre-secundaria); border-color:var(--secundaria)}
+  .etapas{display:flex; gap:4px; margin:14px 0 4px; flex-wrap:wrap}
+  .etapas span{flex:1; min-width:56px; text-align:center; font-size:11px; padding:6px 2px; border-radius:999px; background:var(--base); border:1px solid var(--borda); color:var(--texto-suave)}
+  .etapas span.feita{background:var(--secundaria); border-color:var(--secundaria); color:var(--sobre-secundaria)}
+  .etapas span.atual{background:var(--destaque); border-color:var(--destaque); color:#fff; font-weight:700}
   .busca-global{position:relative; padding:2px 14px 10px}
   .busca-global input{width:100%; background:var(--base); color:var(--texto); border:1px solid var(--secundaria-suave); border-radius:10px; padding:10px 12px; font:inherit}
   .busca-global input::placeholder{color:var(--texto-suave)}
@@ -407,7 +419,13 @@
         <h3>Novo pedido de venda</h3>
         <form id="form-venda">
           <div class="form-grade">
-            <div><label for="venda-cliente">Cliente</label><select id="venda-cliente" required></select></div>
+            <div><label for="venda-cliente-busca">Cliente</label>
+              <div class="combo">
+                <input type="text" id="venda-cliente-busca" class="combo-busca" placeholder="Digite o nome do cliente" autocomplete="off">
+                <input type="hidden" id="venda-cliente">
+                <div class="combo-lista oculto" id="venda-cliente-lista"></div>
+              </div>
+            </div>
             <div><label for="venda-vencimento">Vencimento da conta</label><input id="venda-vencimento" type="date" required></div>
             <div><label for="venda-forma">Forma de pagamento</label>
               <select id="venda-forma">
@@ -430,8 +448,15 @@
       <div class="erro" id="vendas-erro" role="alert" style="margin-bottom:14px"></div>
       <div class="barra">
         <div class="campo"><label for="venda-busca">Buscar por número ou cliente</label><input id="venda-busca" type="text" placeholder="Ex.: 12 ou Ana"></div>
-        <div class="campo"><label for="venda-status">Situação</label>
-          <select id="venda-status"><option value="">Todas</option><option value="aberto">Abertos</option><option value="atendido">Atendidos</option><option value="cancelado">Cancelados</option></select></div>
+      </div>
+      <div class="abas" id="venda-situacoes" style="margin-bottom:14px">
+        <button type="button" data-situacao="" class="ativo">Todas</button>
+        <button type="button" data-situacao="aberto">Abertos</button>
+        <button type="button" data-situacao="separando">Separando</button>
+        <button type="button" data-situacao="atendido">Atendidos</button>
+        <button type="button" data-situacao="enviado">Enviados</button>
+        <button type="button" data-situacao="entregue">Entregues</button>
+        <button type="button" data-situacao="cancelado">Cancelados</button>
       </div>
       <div id="vendas-lista"></div>
     </section>
@@ -444,7 +469,13 @@
         <h3>Novo pedido de compra</h3>
         <form id="form-compra">
           <div class="form-grade">
-            <div><label for="compra-fornecedor">Fornecedor</label><select id="compra-fornecedor" required></select></div>
+            <div><label for="compra-fornecedor-busca">Fornecedor</label>
+              <div class="combo">
+                <input type="text" id="compra-fornecedor-busca" class="combo-busca" placeholder="Digite o nome do fornecedor" autocomplete="off">
+                <input type="hidden" id="compra-fornecedor">
+                <div class="combo-lista oculto" id="compra-fornecedor-lista"></div>
+              </div>
+            </div>
             <div><label for="compra-vencimento">Vencimento da conta</label><input id="compra-vencimento" type="date" required></div>
             <div><label for="compra-forma">Forma de pagamento</label>
               <select id="compra-forma">
@@ -464,8 +495,12 @@
       <div class="erro" id="compras-erro" role="alert" style="margin-bottom:14px"></div>
       <div class="barra">
         <div class="campo"><label for="compra-busca">Buscar por número ou fornecedor</label><input id="compra-busca" type="text" placeholder="Ex.: 7 ou Papelaria"></div>
-        <div class="campo"><label for="compra-status">Situação</label>
-          <select id="compra-status"><option value="">Todas</option><option value="aberto">Abertos</option><option value="recebido">Recebidos</option><option value="cancelado">Cancelados</option></select></div>
+      </div>
+      <div class="abas" id="compra-situacoes" style="margin-bottom:14px">
+        <button type="button" data-situacao="" class="ativo">Todas</button>
+        <button type="button" data-situacao="aberto">Abertos</button>
+        <button type="button" data-situacao="recebido">Recebidos</button>
+        <button type="button" data-situacao="cancelado">Cancelados</button>
       </div>
       <div id="compras-lista"></div>
     </section>
@@ -706,6 +741,8 @@ const ERROS = {
   email_em_uso: "Este e-mail já está cadastrado.",
   sku_duplicado: "Já existe um produto com este SKU nesta empresa.",
   sem_permissao: "Você não tem acesso a esta área.",
+  sem_contato: "Escolha o contato digitando o nome e tocando na opção da lista.",
+  sem_itens: "Adicione ao menos um item com produto escolhido da lista.",
   dono_acesso_total: "O dono sempre tem acesso total.",
   estoque_insuficiente: "Estoque insuficiente para concluir a operação.",
   dados_invalidos: "Confira os campos e tente de novo.",
@@ -857,7 +894,8 @@ new MutationObserver(envolverTabelas).observe($("tela-app"), { childList: true, 
 // ---------------- utilidades (Fase 2) ----------------
 const FORMAS = { pix: "Pix", boleto: "Boleto", cartao: "Cartão", dinheiro: "Dinheiro" };
 const SITUACOES = {
-  aberto: "Aberto", atendido: "Atendido", recebido: "Recebido", cancelado: "Cancelado",
+  aberto: "Aberto", separando: "Separando", atendido: "Atendido", enviado: "Enviado",
+  entregue: "Entregue", recebido: "Recebido", cancelado: "Cancelado",
   aberta: "Aberta", parcial: "Parcial", vencida: "Vencida", baixada: "Baixada",
 };
 const fmtData = (s) => { const [y, m, d] = String(s).slice(0, 10).split("-"); return `${d}/${m}/${y}`; };
@@ -1223,32 +1261,93 @@ function opcoesProdutos() {
   return produtosCache.map((p) => `<option value="${p.id}">${esc(p.name)} (${esc(p.sku)})</option>`).join("");
 }
 
+// ---------------- campo digitável (combo) ----------------
+let clientesCache = [], fornecedoresCache = [], saldosCache = {};
+function ligarCombo(buscaEl, idEl, listaEl, fonte, aoEscolher, aoLimpar) {
+  let escolhido = "";
+  const fechar = () => listaEl.classList.add("oculto");
+  const abrir = () => {
+    const q = buscaEl.value.trim().toLowerCase();
+    const ops = fonte()
+      .filter((o) => !q || o.rotulo.toLowerCase().includes(q) || (o.detalhe || "").toLowerCase().includes(q))
+      .slice(0, 8);
+    listaEl.innerHTML = ops.length
+      ? ops.map((o) => `<button class="busca-item" type="button" data-id="${o.id}"><span>${esc(o.rotulo)}</span>${o.detalhe ? `<span class="detalhe">${esc(o.detalhe)}</span>` : ""}</button>`).join("")
+      : '<div class="busca-grupo">Nada encontrado</div>';
+    listaEl.classList.remove("oculto");
+    listaEl.querySelectorAll(".busca-item").forEach((b) =>
+      b.addEventListener("mousedown", (ev) => {
+        ev.preventDefault();
+        const op = fonte().find((o) => o.id === b.dataset.id);
+        if (!op) return;
+        idEl.value = op.id; escolhido = op.rotulo; buscaEl.value = op.rotulo;
+        fechar();
+        if (aoEscolher) aoEscolher(op);
+      }));
+  };
+  buscaEl.addEventListener("input", () => {
+    if (buscaEl.value.trim() !== escolhido) {
+      if (idEl.value && aoLimpar) aoLimpar();
+      idEl.value = ""; escolhido = "";
+    }
+    abrir();
+  });
+  buscaEl.addEventListener("focus", abrir);
+  buscaEl.addEventListener("blur", () => setTimeout(fechar, 150));
+}
+async function carregarSaldos() {
+  if (!pode("estoque.saldos")) { saldosCache = {}; return; }
+  try {
+    const sb = await api("/api/stock/balances");
+    saldosCache = Object.fromEntries(sb.balances.map((b) => [b.product.id, b.balance]));
+  } catch { saldosCache = {}; }
+}
+
 function linhaItem(tipo) {
   const div = document.createElement("div");
   div.className = "item-linha";
   div.innerHTML = `
-    <div><label>Produto</label><select class="item-produto">${opcoesProdutos()}</select></div>
+    <div><label>Produto</label>
+      <div class="combo">
+        <input type="text" class="combo-busca item-prod-busca" placeholder="Digite o nome ou o SKU" autocomplete="off">
+        <input type="hidden" class="item-produto">
+        <div class="combo-lista oculto"></div>
+      </div>
+      <div class="item-estoque"></div>
+    </div>
     <div><label>Qtd</label><input class="item-qtd" type="number" min="1" step="1" value="1"></div>
     <div><label>${tipo === "venda" ? "Preço (R$)" : "Custo (R$)"}</label><input class="item-valor" type="number" min="0" step="0.01" value="0"></div>
     <div><label>Subtotal</label><div class="item-sub">R$ 0,00</div></div>
     <div><button class="btn perigo pequeno item-remover" type="button">Remover</button></div>`;
-  const prodSel = div.querySelector(".item-produto");
-  const aplicarPreco = () => {
-    const p = produtosCache.find((x) => x.id === prodSel.value);
-    div.querySelector(".item-valor").value = p ? ((tipo === "venda" ? p.priceCents : p.costCents) / 100).toFixed(2) : "0";
-    recalcularPedido(tipo);
+  const idEl = div.querySelector(".item-produto");
+  const hint = div.querySelector(".item-estoque");
+  const mostrarSaldo = () => {
+    const saldo = saldosCache[idEl.value];
+    if (!idEl.value || saldo === undefined) { hint.textContent = ""; hint.classList.remove("alerta"); return; }
+    const qtd = parseInt(div.querySelector(".item-qtd").value || "0", 10);
+    if (tipo === "venda" && qtd > saldo) {
+      hint.textContent = `Quantidade acima do estoque atual (${saldo})`;
+      hint.classList.add("alerta");
+    } else {
+      hint.textContent = `Estoque atual: ${saldo}`;
+      hint.classList.remove("alerta");
+    }
   };
-  prodSel.addEventListener("change", aplicarPreco);
-  div.querySelector(".item-qtd").addEventListener("input", () => recalcularPedido(tipo));
+  ligarCombo(
+    div.querySelector(".item-prod-busca"), idEl, div.querySelector(".combo-lista"),
+    () => produtosCache.map((p) => ({ id: p.id, rotulo: p.name, detalhe: p.sku })),
+    (op) => {
+      const p = produtosCache.find((x) => x.id === op.id);
+      div.querySelector(".item-valor").value = p ? ((tipo === "venda" ? p.priceCents : p.costCents) / 100).toFixed(2) : "0";
+      mostrarSaldo();
+      recalcularPedido(tipo);
+    },
+    () => { div.querySelector(".item-valor").value = "0"; mostrarSaldo(); recalcularPedido(tipo); },
+  );
+  div.querySelector(".item-qtd").addEventListener("input", () => { mostrarSaldo(); recalcularPedido(tipo); });
   div.querySelector(".item-valor").addEventListener("input", () => recalcularPedido(tipo));
   div.querySelector(".item-remover").addEventListener("click", () => { div.remove(); recalcularPedido(tipo); });
-  aplicarPrecoSemRecalcular(div, tipo);
   return div;
-}
-function aplicarPrecoSemRecalcular(div, tipo) {
-  const prodSel = div.querySelector(".item-produto");
-  const p = produtosCache.find((x) => x.id === prodSel.value);
-  div.querySelector(".item-valor").value = p ? ((tipo === "venda" ? p.priceCents : p.costCents) / 100).toFixed(2) : "0";
 }
 
 function lerItens(tipo) {
@@ -1281,11 +1380,11 @@ function tabelaPedidos(orders, tipo) {
       <td>${o.items.map((i) => `${i.quantity}× ${esc(i.productName)}`).join("<br>")}</td>
       <td>${fmtBRL(o.totalCents)}</td><td>${fmtData(o.dueDate)}</td><td>${badge(o.status)}</td>
       <td class="acoes"><button class="btn fantasma pequeno" data-detalhe="${o.id}" data-tipo="${tipo}" type="button">Ver</button>
-      ${o.status === "aberto" ? `
+      ${o.status === "aberto" || o.status === "separando" ? `
         ${pode(tipo === "venda" ? "vendas.atender" : "compras.receber") ? `<button class="btn pequeno" data-pedido="${acaoPrincipal}" data-id="${o.id}" data-tipo="${tipo}" type="button">${rotuloPrincipal}</button>
         <button class="btn secundario pequeno" data-pedido="${acaoPrincipal}-pago" data-id="${o.id}" data-tipo="${tipo}" type="button">${rotuloPrincipal} (já pago)</button>` : ""}
         ${pode(tipo === "venda" ? "vendas.cancelar" : "compras.cancelar") ? `<button class="btn perigo pequeno" data-pedido="cancel" data-id="${o.id}" data-tipo="${tipo}" type="button">Cancelar</button>` : ""}`
-      : o.status !== "cancelado" && pode(tipo === "venda" ? "vendas.cancelar" : "compras.cancelar") ? `
+      : o.status !== "cancelado" && o.status !== "enviado" && o.status !== "entregue" && pode(tipo === "venda" ? "vendas.cancelar" : "compras.cancelar") ? `
         <button class="btn perigo pequeno" data-pedido="cancel" data-id="${o.id}" data-tipo="${tipo}" type="button">Cancelar (estornar)</button>` : ""}
       </td></tr>`).join("")}</tbody></table>`;
 }
@@ -1355,10 +1454,18 @@ function renderDrawer() {
     ${o.discountCents ? `<div class="total-pedido"><span>Desconto</span><span>− ${fmtBRL(o.discountCents)}</span></div>` : ""}
     <div class="total-pedido"><span>Total</span><span class="valor">${fmtBRL(o.totalCents)}</span></div>
     ${o.bill ? `<div class="alerta" style="margin-top:14px">Conta ${ehVenda ? "a receber" : "a pagar"} vinculada: <strong>${esc(SITUACOES[o.bill.status] || o.bill.status)}</strong> · restante ${fmtBRL(o.bill.remainingCents)} · vence ${fmtData(o.bill.dueDate)}</div>` : ""}
-    <div style="margin-top:18px; display:flex; gap:10px; flex-wrap:wrap">
-      ${o.status === "aberto" && podePrincipal ? `<button class="btn pequeno" data-pedido="${acaoPrincipal}" data-id="${o.id}" data-tipo="${tipo}" type="button">${rotuloPrincipal}</button>
+    ${ehVenda && o.status !== "cancelado" ? `<div class="etapas">${["aberto", "separando", "atendido", "enviado", "entregue"].map((et) => {
+      const idx = ["aberto", "separando", "atendido", "enviado", "entregue"].indexOf(o.status);
+      const meu = ["aberto", "separando", "atendido", "enviado", "entregue"].indexOf(et);
+      return `<span class="${meu < idx ? "feita" : meu === idx ? "atual" : ""}">${SITUACOES[et]}</span>`;
+    }).join("")}</div>` : ""}
+    <div class="erro" id="drawer-erro" role="alert"></div>
+    <div style="margin-top:14px; display:flex; gap:10px; flex-wrap:wrap">
+      ${(o.status === "aberto" || (ehVenda && o.status === "separando")) && podePrincipal ? `<button class="btn pequeno" data-pedido="${acaoPrincipal}" data-id="${o.id}" data-tipo="${tipo}" type="button">${rotuloPrincipal}</button>
       <button class="btn secundario pequeno" data-pedido="${acaoPrincipal}-pago" data-id="${o.id}" data-tipo="${tipo}" type="button">${rotuloPrincipal} (já pago)</button>` : ""}
-      ${o.status !== "cancelado" && podeCancelar ? `<button class="btn perigo pequeno" data-pedido="cancel" data-id="${o.id}" data-tipo="${tipo}" type="button">Cancelar${o.status !== "aberto" ? " (estornar)" : ""}</button>` : ""}
+      ${ehVenda && pode("vendas.atender") ? etapaBotao(o.status) : ""}
+      ${o.status !== "cancelado" && o.status !== "enviado" && o.status !== "entregue" && podeCancelar ? `<button class="btn perigo pequeno" data-pedido="cancel" data-id="${o.id}" data-tipo="${tipo}" type="button">Cancelar${o.status === "atendido" || o.status === "recebido" ? " (estornar)" : ""}</button>` : ""}
+      ${pode(ehVenda ? "vendas.criar" : "compras.criar") ? `<button class="btn fantasma pequeno" id="drawer-duplicar" type="button">Duplicar pedido</button>` : ""}
       <button class="btn fantasma pequeno" id="drawer-imprimir" type="button">Imprimir</button>
     </div>`;
   $("drawer-corpo").querySelectorAll("[data-pedido]").forEach((b) =>
@@ -1366,7 +1473,38 @@ function renderDrawer() {
       await acaoPedido(b);
       if (drawerPedido) abrirPedido(tipo, o.id);
     }));
+  $("drawer-corpo").querySelectorAll("[data-etapa]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      try {
+        await api("/api/sales-orders/" + o.id + "/stage", {
+          method: "PUT",
+          body: JSON.stringify({ stage: b.dataset.etapa }),
+        });
+        if (drawerPedido) abrirPedido(tipo, o.id);
+        atualizarListaVendas();
+      } catch (err) { mostrarErro("drawer-erro", err.message); }
+    }));
+  const dup = $("drawer-duplicar");
+  if (dup) dup.addEventListener("click", async () => {
+    try {
+      const base = ehVenda ? "/api/sales-orders/" : "/api/purchase-orders/";
+      const novo = await api(base + o.id + "/duplicate", { method: "POST" });
+      irParaView(ehVenda ? "vendas" : "compras");
+      abrirPedido(tipo, novo.id);
+    } catch (err) { mostrarErro("drawer-erro", err.message); }
+  });
   $("drawer-imprimir").addEventListener("click", imprimirPedido);
+}
+function etapaBotao(status) {
+  const mapa = {
+    aberto: [["separando", "Marcar separando"]],
+    separando: [["aberto", "Voltar a aberto"]],
+    atendido: [["enviado", "Marcar enviado"]],
+    enviado: [["atendido", "Voltar a atendido"], ["entregue", "Marcar entregue"]],
+    entregue: [["enviado", "Voltar a enviado"]],
+  };
+  return (mapa[status] || []).map(([et, rotulo]) =>
+    `<button class="btn secundario pequeno" data-etapa="${et}" type="button">${rotulo}</button>`).join("");
 }
 function imprimirPedido() {
   if (!drawerPedido) return;
@@ -1393,8 +1531,8 @@ async function carregarVendas() {
     api("/api/products"), api("/api/contacts?type=cliente"), carregarCategorias(),
   ]);
   produtosCache = prod.products; contatosCache = cont.contacts;
-  $("venda-cliente").innerHTML = cont.contacts.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")
-    || '<option value="">Cadastre um cliente primeiro</option>';
+  clientesCache = cont.contacts;
+  await carregarSaldos();
   if (!$("venda-itens").children.length) $("venda-itens").appendChild(linhaItem("venda"));
   if (!$("venda-vencimento").value) $("venda-vencimento").value = hojeISO();
   recalcularPedido("venda");
@@ -1409,7 +1547,7 @@ async function atualizarListaVendas() {
   const qs = new URLSearchParams();
   const busca = $("venda-busca").value.trim();
   if (busca) qs.set("search", busca);
-  if ($("venda-status").value) qs.set("status", $("venda-status").value);
+  if (vendaSituacao) qs.set("status", vendaSituacao);
   const ord = await api("/api/sales-orders" + (qs.toString() ? "?" + qs.toString() : ""));
   $("vendas-lista").innerHTML = tabelaPedidos(ord.orders, "venda");
   ligarAcoesPedidos();
@@ -1417,9 +1555,19 @@ async function atualizarListaVendas() {
 }
 let timerBuscaVenda = null;
 $("venda-busca").addEventListener("input", () => { clearTimeout(timerBuscaVenda); timerBuscaVenda = setTimeout(atualizarListaVendas, 300); });
-$("venda-status").addEventListener("change", atualizarListaVendas);
+let vendaSituacao = "";
+document.querySelectorAll("#venda-situacoes button").forEach((b) =>
+  b.addEventListener("click", () => {
+    document.querySelectorAll("#venda-situacoes button").forEach((x) => x.classList.toggle("ativo", x === b));
+    vendaSituacao = b.dataset.situacao;
+    atualizarListaVendas();
+  }));
 $("venda-add-item").addEventListener("click", () => { $("venda-itens").appendChild(linhaItem("venda")); recalcularPedido("venda"); });
 $("venda-desconto").addEventListener("input", () => recalcularPedido("venda"));
+ligarCombo($("venda-cliente-busca"), $("venda-cliente"), $("venda-cliente-lista"),
+  () => clientesCache.map((c) => ({ id: c.id, rotulo: c.name, detalhe: c.document || "" })));
+ligarCombo($("compra-fornecedor-busca"), $("compra-fornecedor"), $("compra-fornecedor-lista"),
+  () => fornecedoresCache.map((c) => ({ id: c.id, rotulo: c.name, detalhe: c.document || "" })));
 $("form-venda").addEventListener("submit", async (e) => {
   e.preventDefault();
   const itens = lerItens("venda")
@@ -1427,6 +1575,8 @@ $("form-venda").addEventListener("submit", async (e) => {
     .map(({ productId, quantity, unitValueCents }) => ({ productId, quantity, unitValueCents }));
   try {
     limparErro("venda-erro");
+    if (!$("venda-cliente").value) throw new Error("sem_contato");
+    if (!itens.length) throw new Error("sem_itens");
     await api("/api/sales-orders", {
       method: "POST",
       body: JSON.stringify({
@@ -1449,8 +1599,8 @@ async function carregarCompras() {
     api("/api/products"), api("/api/contacts?type=fornecedor"), carregarCategorias(),
   ]);
   produtosCache = prod.products; contatosCache = cont.contacts;
-  $("compra-fornecedor").innerHTML = cont.contacts.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")
-    || '<option value="">Cadastre um fornecedor primeiro</option>';
+  fornecedoresCache = cont.contacts;
+  await carregarSaldos();
   if (!$("compra-itens").children.length) $("compra-itens").appendChild(linhaItem("compra"));
   if (!$("compra-vencimento").value) $("compra-vencimento").value = hojeISO();
   recalcularPedido("compra");
@@ -1465,7 +1615,7 @@ async function atualizarListaCompras() {
   const qs = new URLSearchParams();
   const busca = $("compra-busca").value.trim();
   if (busca) qs.set("search", busca);
-  if ($("compra-status").value) qs.set("status", $("compra-status").value);
+  if (compraSituacao) qs.set("status", compraSituacao);
   const ord = await api("/api/purchase-orders" + (qs.toString() ? "?" + qs.toString() : ""));
   $("compras-lista").innerHTML = tabelaPedidos(ord.orders, "compra");
   ligarAcoesPedidos();
@@ -1473,7 +1623,13 @@ async function atualizarListaCompras() {
 }
 let timerBuscaCompra = null;
 $("compra-busca").addEventListener("input", () => { clearTimeout(timerBuscaCompra); timerBuscaCompra = setTimeout(atualizarListaCompras, 300); });
-$("compra-status").addEventListener("change", atualizarListaCompras);
+let compraSituacao = "";
+document.querySelectorAll("#compra-situacoes button").forEach((b) =>
+  b.addEventListener("click", () => {
+    document.querySelectorAll("#compra-situacoes button").forEach((x) => x.classList.toggle("ativo", x === b));
+    compraSituacao = b.dataset.situacao;
+    atualizarListaCompras();
+  }));
 $("compra-add-item").addEventListener("click", () => { $("compra-itens").appendChild(linhaItem("compra")); recalcularPedido("compra"); });
 $("form-compra").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -1482,6 +1638,8 @@ $("form-compra").addEventListener("submit", async (e) => {
     .map(({ productId, quantity, unitValueCents }) => ({ productId, quantity, unitValueCents }));
   try {
     limparErro("compra-erro");
+    if (!$("compra-fornecedor").value) throw new Error("sem_contato");
+    if (!itens.length) throw new Error("sem_itens");
     await api("/api/purchase-orders", {
       method: "POST",
       body: JSON.stringify({
