@@ -895,9 +895,20 @@ export class EngathaStore {
     return { ok: true, value: order };
   }
 
-  listSalesOrders(companyId: string): SalesOrder[] {
+  listSalesOrders(
+    companyId: string,
+    filtro?: { search?: string; status?: string },
+  ): SalesOrder[] {
+    const q = (filtro?.search ?? "").trim().toLowerCase();
     return [...this.salesOrders.values()]
       .filter((o) => o.companyId === companyId)
+      .filter((o) => !filtro?.status || o.status === filtro.status)
+      .filter(
+        (o) =>
+          !q ||
+          o.contactName.toLowerCase().includes(q) ||
+          String(o.number).includes(q),
+      )
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
@@ -1042,9 +1053,20 @@ export class EngathaStore {
     return { ok: true, value: order };
   }
 
-  listPurchaseOrders(companyId: string): PurchaseOrder[] {
+  listPurchaseOrders(
+    companyId: string,
+    filtro?: { search?: string; status?: string },
+  ): PurchaseOrder[] {
+    const q = (filtro?.search ?? "").trim().toLowerCase();
     return [...this.purchaseOrders.values()]
       .filter((o) => o.companyId === companyId)
+      .filter((o) => !filtro?.status || o.status === filtro.status)
+      .filter(
+        (o) =>
+          !q ||
+          o.contactName.toLowerCase().includes(q) ||
+          String(o.number).includes(q),
+      )
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
@@ -1738,6 +1760,11 @@ export class EngathaStore {
     alertasEstoque: { product: Product; balance: number }[];
     ultimosPedidos: SalesOrder[];
     ultimasCompras: PurchaseOrder[];
+    vendasPorMes: { month: string; totalCents: number; count: number }[];
+    recebidoMesCents: number;
+    pagoMesCents: number;
+    vencidasLista: BillView[];
+    aVencerLista: BillView[];
   } {
     const month = todayStr().slice(0, 7);
     const vendas = [...this.salesOrders.values()].filter(
@@ -1763,6 +1790,61 @@ export class EngathaStore {
         vencidasCents += view.remainingCents;
       }
     }
+    // Gráficos do painel: vendas atendidas dos últimos 6 meses (mês de SP).
+    const meses: string[] = [];
+    {
+      const [ano, mes] = month.split("-").map(Number);
+      for (let i = 5; i >= 0; i--) {
+        const d = new Date(Date.UTC(ano, mes - 1 - i, 1));
+        meses.push(
+          `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`,
+        );
+      }
+    }
+    const vendasPorMes = meses.map((m) => {
+      const doMes = [...this.salesOrders.values()].filter(
+        (o) =>
+          o.companyId === companyId &&
+          o.status === "atendido" &&
+          o.attendedAt !== null &&
+          spDateStr(o.attendedAt).slice(0, 7) === m,
+      );
+      return {
+        month: m,
+        totalCents: doMes.reduce((sum, o) => sum + o.totalCents, 0),
+        count: doMes.length,
+      };
+    });
+    // Recebido × pago do mês: baixas cuja data cai no mês atual.
+    let recebidoMes = 0;
+    let pagoMes = 0;
+    // Central de avisos: vencidas e a vencer (hoje/amanhã), sem baixadas.
+    const amanha = (() => {
+      const [y, m, d] = todayStr().split("-").map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d) + 86400000);
+      return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+    })();
+    const vencidasLista: BillView[] = [];
+    const aVencerLista: BillView[] = [];
+    for (const bill of this.bills.values()) {
+      if (bill.companyId !== companyId || bill.cancelled) continue;
+      for (const pay of bill.payments) {
+        if (pay.date.slice(0, 7) === month) {
+          if (bill.kind === "receber") recebidoMes += pay.amountCents;
+          else pagoMes += pay.amountCents;
+        }
+      }
+      const view = this.billView(bill);
+      if (view.status === "vencida") vencidasLista.push(view);
+      else if (
+        view.status !== "baixada" &&
+        (bill.dueDate === todayStr() || bill.dueDate === amanha)
+      ) {
+        aVencerLista.push(view);
+      }
+    }
+    vencidasLista.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+    aVencerLista.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
     return {
       vendasMesCents: vendas.reduce((sum, o) => sum + o.totalCents, 0),
       vendasMesCount: vendas.length,
@@ -1775,6 +1857,52 @@ export class EngathaStore {
       alertasEstoque: this.lowStockAlerts(companyId),
       ultimosPedidos: this.listSalesOrders(companyId).slice(0, 5),
       ultimasCompras: this.listPurchaseOrders(companyId).slice(0, 5),
+      vendasPorMes,
+      recebidoMesCents: recebidoMes,
+      pagoMesCents: pagoMes,
+      vencidasLista: vencidasLista.slice(0, 5),
+      aVencerLista: aVencerLista.slice(0, 5),
+    };
+  }
+
+  // ------------------------------------------------------------ busca global
+
+  /** Busca única do topo: produtos, contatos, pedidos e contas (até 5 por grupo). */
+  search(
+    companyId: string,
+    q: string,
+  ): {
+    products: Product[];
+    contacts: Contact[];
+    salesOrders: SalesOrder[];
+    purchaseOrders: PurchaseOrder[];
+    bills: BillView[];
+  } {
+    const needle = q.trim().toLowerCase();
+    const vazio = {
+      products: [] as Product[],
+      contacts: [] as Contact[],
+      salesOrders: [] as SalesOrder[],
+      purchaseOrders: [] as PurchaseOrder[],
+      bills: [] as BillView[],
+    };
+    // Busca curta só vale para número de pedido (ex.: "1" acha o pedido nº 1).
+    if (needle.length < 2 && !/^\d+$/.test(needle)) return vazio;
+    const bate = (texto: string) => texto.toLowerCase().includes(needle);
+    return {
+      products: this.listProducts(companyId, q).slice(0, 5),
+      contacts: this.listContacts(companyId)
+        .filter((c) => bate(c.name))
+        .slice(0, 5),
+      salesOrders: this.listSalesOrders(companyId)
+        .filter((o) => bate(o.contactName) || String(o.number).includes(needle))
+        .slice(0, 5),
+      purchaseOrders: this.listPurchaseOrders(companyId)
+        .filter((o) => bate(o.contactName) || String(o.number).includes(needle))
+        .slice(0, 5),
+      bills: this.listBills(companyId)
+        .filter((b) => bate(b.description) || bate(b.contactName))
+        .slice(0, 5),
     };
   }
 
