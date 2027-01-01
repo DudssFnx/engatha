@@ -72,6 +72,13 @@
     display:none; background:var(--perigo-fundo); color:var(--perigo);
     border-radius:var(--raio); padding:10px 14px; margin-top:14px; font-size:.92rem;
   }
+  .perms-arvore{margin-top:6px}
+  .perms-modulo{padding:10px 0; border-top:1px solid var(--borda)}
+  .perms-modulo:first-child{border-top:none}
+  .perms-modulo .mod-titulo{display:flex; align-items:center; gap:10px; font-weight:700; color:var(--secundaria); cursor:pointer; min-height:32px}
+  .perms-subs{display:flex; flex-wrap:wrap; gap:8px 18px; margin:6px 0 2px 30px}
+  .perms-subs label{display:flex; align-items:center; gap:8px; cursor:pointer; min-height:32px; color:var(--texto)}
+  .perms-arvore input[type="checkbox"]{width:20px; height:20px; accent-color:var(--destaque); flex:none}
   .erro.visivel{display:block}
 
   /* ---------- app logado ---------- */
@@ -256,7 +263,7 @@
       </div>
       <div id="inicio-billing"></div>
       <div id="inicio-alertas"></div>
-      <h3 style="color:var(--secundaria); margin:20px 0 10px">Últimos pedidos de venda</h3>
+      <h3 id="inicio-pedidos-titulo" style="color:var(--secundaria); margin:20px 0 10px">Últimos pedidos de venda</h3>
       <div id="inicio-pedidos"></div>
     </section>
 
@@ -264,7 +271,7 @@
     <section id="view-produtos" class="oculto">
       <h2>Produtos</h2>
       <p class="subtitulo">Cadastro de produtos da empresa. SKU é único dentro da empresa.</p>
-      <div class="painel">
+      <div class="painel" id="produto-form-painel">
         <h3 id="produto-form-titulo">Novo produto</h3>
         <form id="form-produto">
           <input type="hidden" id="prod-id">
@@ -293,7 +300,7 @@
     <section id="view-contatos" class="oculto">
       <h2>Contatos</h2>
       <p class="subtitulo">Clientes e fornecedores da empresa.</p>
-      <div class="painel">
+      <div class="painel" id="contato-form-painel">
         <h3 id="contato-form-titulo">Novo contato</h3>
         <form id="form-contato">
           <input type="hidden" id="cont-id">
@@ -323,7 +330,7 @@
       <h2>Estoque</h2>
       <p class="subtitulo">Saldo calculado das movimentações. Saída maior que o saldo é recusada.</p>
       <div id="estoque-alertas"></div>
-      <div class="painel">
+      <div class="painel" id="movimento-painel">
         <h3>Nova movimentação</h3>
         <form id="form-movimento">
           <div class="form-grade">
@@ -337,10 +344,10 @@
           <div style="margin-top:16px"><button class="btn" type="submit">Registrar movimentação</button></div>
         </form>
       </div>
-      <h3 style="color:var(--secundaria); margin-bottom:10px">Saldos</h3>
+      <h3 id="estoque-saldos-titulo" style="color:var(--secundaria); margin-bottom:10px">Saldos</h3>
       <div id="estoque-saldos" style="margin-bottom:26px"></div>
-      <h3 style="color:var(--secundaria); margin-bottom:10px">Histórico de movimentações</h3>
-      <div class="barra">
+      <h3 id="estoque-hist-titulo" style="color:var(--secundaria); margin-bottom:10px">Histórico de movimentações</h3>
+      <div class="barra" id="estoque-hist-barra">
         <div class="campo"><label for="hist-produto">Filtrar por produto</label>
           <select id="hist-produto"><option value="">Todos os produtos</option></select></div>
       </div>
@@ -351,7 +358,7 @@
     <section id="view-vendas" class="oculto">
       <h2>Vendas</h2>
       <p class="subtitulo">Pedidos de venda. Ao atender, o estoque baixa e a conta a receber é gerada.</p>
-      <div class="painel">
+      <div class="painel" id="venda-form-painel">
         <h3>Novo pedido de venda</h3>
         <form id="form-venda">
           <div class="form-grade">
@@ -383,7 +390,7 @@
     <section id="view-compras" class="oculto">
       <h2>Compras</h2>
       <p class="subtitulo">Pedidos de compra. Ao receber, o estoque entra e a conta a pagar é gerada.</p>
-      <div class="painel">
+      <div class="painel" id="compra-form-painel">
         <h3>Novo pedido de compra</h3>
         <form id="form-compra">
           <div class="form-grade">
@@ -413,7 +420,7 @@
       <h2>Financeiro</h2>
       <p class="subtitulo">Contas a receber e a pagar, baixas e fluxo de caixa.</p>
 
-      <div class="painel">
+      <div class="painel" id="fluxo-painel">
         <h3>Fluxo de caixa</h3>
         <form id="form-fluxo">
           <div class="barra" style="margin-bottom:6px">
@@ -432,7 +439,7 @@
         </div>
       </div>
 
-      <div class="painel">
+      <div class="painel" id="conta-painel">
         <h3>Nova conta manual</h3>
         <form id="form-conta">
           <div class="form-grade">
@@ -512,7 +519,7 @@
         <p class="subtitulo" style="margin:0">Vendas, realizado e DRE consideram o período. Situação e categoria do financeiro, e a posição do estoque, são a foto atual da empresa.</p>
       </div>
 
-      <div class="painel">
+      <div class="painel" id="rel-painel-vendas">
         <h3>Vendas</h3>
         <div class="cartoes" style="margin:14px 0">
           <div class="cartao"><div class="numero" id="rel-vendas-total">–</div><div class="rotulo">total vendido (pedidos atendidos)</div></div>
@@ -526,7 +533,7 @@
         <div style="margin-top:16px"><button class="btn fantasma" type="button" data-csv="sales">Baixar CSV de vendas</button></div>
       </div>
 
-      <div class="painel">
+      <div class="painel" id="rel-painel-financeiro">
         <h3>Financeiro</h3>
         <div class="cartoes" style="margin:14px 0">
           <div class="cartao"><div class="numero" id="rel-fin-recebido">–</div><div class="rotulo">recebido no período</div></div>
@@ -542,7 +549,7 @@
         <div style="margin-top:16px"><button class="btn fantasma" type="button" data-csv="finance">Baixar CSV do financeiro</button></div>
       </div>
 
-      <div class="painel">
+      <div class="painel" id="rel-painel-estoque">
         <h3>Estoque</h3>
         <div class="cartoes" style="margin:14px 0">
           <div class="cartao"><div class="numero" id="rel-est-saldo">–</div><div class="rotulo">itens em estoque (saldo total)</div></div>
@@ -556,7 +563,7 @@
         <div style="margin-top:16px"><button class="btn fantasma" type="button" data-csv="stock">Baixar CSV de estoque</button></div>
       </div>
 
-      <div class="painel">
+      <div class="painel" id="rel-painel-dre">
         <h3>DRE simplificado</h3>
         <p class="subtitulo">Receitas e despesas <strong>realizadas</strong> no período (baixas das contas), agrupadas por categoria. É uma versão simplificada do demonstrativo — não substitui a contabilidade.</p>
         <h3 style="margin-top:14px">Receitas</h3>
@@ -588,7 +595,7 @@
     <!-- EQUIPE -->
     <section id="view-equipe" class="oculto">
       <h2>Equipe</h2>
-      <p class="subtitulo">Usuários da empresa. Só o dono cadastra funcionários.</p>
+      <p class="subtitulo">Usuários da empresa. Só o dono cadastra funcionários e define o acesso de cada um aos módulos.</p>
       <div class="painel" id="equipe-form-painel">
         <h3>Novo funcionário</h3>
         <form id="form-funcionario">
@@ -597,11 +604,24 @@
             <div><label for="func-email">E-mail</label><input id="func-email" type="email" required></div>
             <div><label for="func-senha">Senha (mínimo 6)</label><input id="func-senha" type="password" minlength="6" required></div>
           </div>
+          <div style="margin-top:14px">
+            <span style="font-weight:700; color:var(--secundaria)">Acesso aos módulos</span>
+            <div id="func-perms" class="perms-arvore"></div>
+          </div>
           <div class="erro" id="funcionario-erro" role="alert"></div>
           <div style="margin-top:16px"><button class="btn" type="submit">Cadastrar funcionário</button></div>
         </form>
       </div>
       <div id="equipe-lista"></div>
+      <div class="painel oculto" id="equipe-perm-painel" style="margin-top:18px">
+        <h3>Permissões de <span id="perm-membro-nome"></span></h3>
+        <div id="edit-perms" class="perms-arvore"></div>
+        <div class="erro" id="perm-erro" role="alert"></div>
+        <div style="margin-top:16px; display:flex; gap:10px">
+          <button class="btn" id="perm-salvar" type="button">Salvar permissões</button>
+          <button class="btn fantasma" id="perm-cancelar" type="button">Fechar</button>
+        </div>
+      </div>
     </section>
   </main>
 </div>
@@ -615,8 +635,11 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 
 const ERROS = {
   credenciais_invalidas: "E-mail ou senha incorretos.",
+  muitas_tentativas: "Muitas tentativas seguidas. Aguarde alguns minutos e tente de novo.",
   email_em_uso: "Este e-mail já está cadastrado.",
   sku_duplicado: "Já existe um produto com este SKU nesta empresa.",
+  sem_permissao: "Você não tem acesso a esta área.",
+  dono_acesso_total: "O dono sempre tem acesso total.",
   estoque_insuficiente: "Estoque insuficiente para concluir a operação.",
   dados_invalidos: "Confira os campos e tente de novo.",
   nao_autenticado: "Sessão expirada. Entre de novo.",
@@ -653,6 +676,10 @@ async function api(path, opts = {}) {
 }
 
 let eu = null;       // usuário logado
+// Controle de acesso por módulos: o dono pode tudo; o funcionário, só as
+// chaves que o dono marcou (eu.permissions vem do servidor já efetivas).
+const pode = (k) => !eu || eu.role === "dono" || (eu.permissions || []).includes(k);
+const podeAlgum = (...ks) => ks.some((k) => pode(k));
 let empresa = null;  // empresa do usuário
 let produtosCache = [];
 
@@ -715,6 +742,19 @@ function montarApp() {
   $("menu-empresa").textContent = empresa.name + " · " + eu.name + " (" + (eu.role === "dono" ? "dono" : "funcionário") + ")";
   $("inicio-titulo").textContent = "Olá, " + eu.name.split(" ")[0];
   if (eu.role !== "dono") $("equipe-form-painel").classList.add("oculto");
+  const esconderMenu = (view, ok) => {
+    const b = document.querySelector('.menu button[data-view="' + view + '"]');
+    if (b) b.classList.toggle("oculto", !ok);
+  };
+  esconderMenu("produtos", podeAlgum("produtos.ver", "produtos.editar"));
+  esconderMenu("contatos", podeAlgum("contatos.ver", "contatos.editar"));
+  esconderMenu("estoque", podeAlgum("estoque.saldos", "estoque.movimentar"));
+  esconderMenu("vendas", podeAlgum("vendas.ver", "vendas.criar", "vendas.atender", "vendas.cancelar"));
+  esconderMenu("compras", podeAlgum("compras.ver", "compras.criar", "compras.receber", "compras.cancelar"));
+  esconderMenu("financeiro", podeAlgum("financeiro.receber", "financeiro.pagar", "financeiro.fluxo", "financeiro.categorias"));
+  esconderMenu("relatorios", podeAlgum("relatorios.vendas", "relatorios.financeiro", "relatorios.estoque", "relatorios.dre"));
+  esconderMenu("planos", eu.role === "dono");
+  esconderMenu("equipe", eu.role === "dono");
   carregarInicio();
 }
 const VIEWS = ["inicio", "produtos", "contatos", "estoque", "vendas", "compras", "financeiro", "relatorios", "planos", "equipe"];
@@ -782,16 +822,25 @@ async function carregarCategorias() {
 async function carregarInicio() {
   const d = await api("/api/dashboard");
   produtosCache = await api("/api/products").then((r) => r.products).catch(() => produtosCache);
-  $("card-vendas-mes").textContent = fmtBRL(d.vendasMesCents);
-  $("card-receber").textContent = fmtBRL(d.aReceberAbertoCents);
-  $("card-pagar").textContent = fmtBRL(d.aPagarAbertoCents);
-  $("card-vencidas").textContent = d.vencidasCount ? `${d.vencidasCount} (${fmtBRL(d.vencidasCents)})` : "0";
-  $("card-produtos").textContent = d.produtosCount;
-  $("card-alertas").textContent = d.alertasEstoque.length;
-  $("inicio-alertas").innerHTML = d.alertasEstoque.length
-    ? "<h3 style='color:var(--secundaria);margin-bottom:10px'>Estoque baixo</h3>" + d.alertasEstoque.map(({ product, balance }) =>
+  const cartaoDe = (id) => $(id).closest(".cartao");
+  cartaoDe("card-vendas-mes").classList.toggle("oculto", d.vendasMesCents === null);
+  if (d.vendasMesCents !== null) $("card-vendas-mes").textContent = fmtBRL(d.vendasMesCents);
+  cartaoDe("card-receber").classList.toggle("oculto", d.aReceberAbertoCents === null);
+  if (d.aReceberAbertoCents !== null) $("card-receber").textContent = fmtBRL(d.aReceberAbertoCents);
+  cartaoDe("card-pagar").classList.toggle("oculto", d.aPagarAbertoCents === null);
+  if (d.aPagarAbertoCents !== null) $("card-pagar").textContent = fmtBRL(d.aPagarAbertoCents);
+  cartaoDe("card-vencidas").classList.toggle("oculto", d.vencidasCount === null);
+  if (d.vencidasCount !== null) $("card-vencidas").textContent = d.vencidasCount ? `${d.vencidasCount} (${fmtBRL(d.vencidasCents)})` : "0";
+  cartaoDe("card-produtos").classList.toggle("oculto", d.produtosCount === null);
+  if (d.produtosCount !== null) $("card-produtos").textContent = d.produtosCount;
+  const alertas = d.alertasEstoque ?? [];
+  cartaoDe("card-alertas").classList.toggle("oculto", d.alertasEstoque === null);
+  $("card-alertas").textContent = alertas.length;
+  $("inicio-alertas").innerHTML = alertas.length
+    ? "<h3 style='color:var(--secundaria);margin-bottom:10px'>Estoque baixo</h3>" + alertas.map(({ product, balance }) =>
         `<div class="alerta"><strong>${esc(product.name)}</strong> (${esc(product.sku)}): saldo ${balance} ${esc(product.unit)}, mínimo ${product.minStock}.</div>`).join("")
     : "";
+  $("inicio-pedidos-titulo").classList.toggle("oculto", !pode("vendas.ver"));
   $("inicio-pedidos").innerHTML = d.ultimosPedidos.length
     ? `<table><thead><tr><th>Nº</th><th>Data</th><th>Cliente</th><th>Total</th><th>Situação</th></tr></thead><tbody>${
         d.ultimosPedidos.map((o) => `<tr>
@@ -816,13 +865,14 @@ function tabelaProdutos(products) {
     products.map((p) => `<tr>
       <td>${esc(p.name)}</td><td>${esc(p.sku)}</td><td>${esc(p.unit)}</td>
       <td>${fmtBRL(p.costCents)}</td><td>${fmtBRL(p.priceCents)}</td><td>${p.minStock}</td>
-      <td class="acoes">
+      <td class="acoes">${pode("produtos.editar") ? `
         <button class="btn fantasma pequeno" data-editar-prod="${p.id}" type="button">Editar</button>
-        <button class="btn perigo pequeno" data-excluir-prod="${p.id}" type="button">Excluir</button>
+        <button class="btn perigo pequeno" data-excluir-prod="${p.id}" type="button">Excluir</button>` : ""}
       </td></tr>`).join("")
   }</tbody></table>`;
 }
 async function carregarProdutos() {
+  $("produto-form-painel").classList.toggle("oculto", !pode("produtos.editar"));
   const busca = $("prod-busca").value.trim();
   const r = await api("/api/products" + (busca ? "?search=" + encodeURIComponent(busca) : ""));
   produtosCache = r.products;
@@ -873,6 +923,7 @@ $("form-produto").addEventListener("submit", async (e) => {
 
 // ---------------- contatos ----------------
 async function carregarContatos() {
+  $("contato-form-painel").classList.toggle("oculto", !pode("contatos.editar"));
   const tipo = $("cont-filtro").value;
   const r = await api("/api/contacts" + (tipo ? "?type=" + tipo : ""));
   const lista = $("contatos-lista");
@@ -881,9 +932,9 @@ async function carregarContatos() {
         r.contacts.map((c) => `<tr>
           <td>${esc(c.name)}</td><td>${c.type === "cliente" ? "Cliente" : "Fornecedor"}</td>
           <td>${esc(c.email)}</td><td>${esc(c.phone)}</td><td>${esc(c.document)}</td>
-          <td class="acoes">
+          <td class="acoes">${pode("contatos.editar") ? `
             <button class="btn fantasma pequeno" data-editar-cont="${c.id}" type="button">Editar</button>
-            <button class="btn perigo pequeno" data-excluir-cont="${c.id}" type="button">Excluir</button>
+            <button class="btn perigo pequeno" data-excluir-cont="${c.id}" type="button">Excluir</button>` : ""}
           </td></tr>`).join("")}</tbody></table>`
     : '<div class="vazio">Nenhum contato encontrado.</div>';
   document.querySelectorAll("[data-editar-cont]").forEach((b) =>
@@ -923,13 +974,19 @@ $("form-contato").addEventListener("submit", async (e) => {
 
 // ---------------- estoque ----------------
 async function carregarEstoque() {
-  const [prod, saldos, alertas] = await Promise.all([
-    api("/api/products"), api("/api/stock/balances"), api("/api/stock/alerts"),
-  ]);
+  const prod = await api("/api/products").then((r) => r).catch(() => ({ products: produtosCache }));
   produtosCache = prod.products;
   const opcoes = prod.products.map((p) => `<option value="${p.id}">${esc(p.name)} (${esc(p.sku)})</option>`).join("");
   $("mov-produto").innerHTML = opcoes || '<option value="">Cadastre um produto primeiro</option>';
   $("hist-produto").innerHTML = '<option value="">Todos os produtos</option>' + opcoes;
+  $("movimento-painel").classList.toggle("oculto", !pode("estoque.movimentar"));
+  const comSaldo = pode("estoque.saldos");
+  ["estoque-alertas", "estoque-saldos", "estoque-saldos-titulo", "estoque-hist-titulo", "estoque-hist-barra", "estoque-historico"]
+    .forEach((id) => $(id).classList.toggle("oculto", !comSaldo));
+  if (!comSaldo) return;
+  const [saldos, alertas] = await Promise.all([
+    api("/api/stock/balances"), api("/api/stock/alerts"),
+  ]);
   $("estoque-alertas").innerHTML = alertas.alerts.map(({ product, balance }) =>
     `<div class="alerta"><strong>Estoque baixo:</strong> ${esc(product.name)} — saldo ${balance} ${esc(product.unit)} (mínimo ${product.minStock}).</div>`).join("");
   $("estoque-saldos").innerHTML = saldos.balances.length
@@ -1032,10 +1089,10 @@ function tabelaPedidos(orders, tipo) {
       <td>${o.items.map((i) => `${i.quantity}× ${esc(i.productName)}`).join("<br>")}</td>
       <td>${fmtBRL(o.totalCents)}</td><td>${fmtData(o.dueDate)}</td><td>${badge(o.status)}</td>
       <td class="acoes">${o.status === "aberto" ? `
-        <button class="btn pequeno" data-pedido="${acaoPrincipal}" data-id="${o.id}" data-tipo="${tipo}" type="button">${rotuloPrincipal}</button>
-        <button class="btn secundario pequeno" data-pedido="${acaoPrincipal}-pago" data-id="${o.id}" data-tipo="${tipo}" type="button">${rotuloPrincipal} (já pago)</button>
-        <button class="btn perigo pequeno" data-pedido="cancel" data-id="${o.id}" data-tipo="${tipo}" type="button">Cancelar</button>`
-      : o.status !== "cancelado" ? `
+        ${pode(tipo === "venda" ? "vendas.atender" : "compras.receber") ? `<button class="btn pequeno" data-pedido="${acaoPrincipal}" data-id="${o.id}" data-tipo="${tipo}" type="button">${rotuloPrincipal}</button>
+        <button class="btn secundario pequeno" data-pedido="${acaoPrincipal}-pago" data-id="${o.id}" data-tipo="${tipo}" type="button">${rotuloPrincipal} (já pago)</button>` : ""}
+        ${pode(tipo === "venda" ? "vendas.cancelar" : "compras.cancelar") ? `<button class="btn perigo pequeno" data-pedido="cancel" data-id="${o.id}" data-tipo="${tipo}" type="button">Cancelar</button>` : ""}`
+      : o.status !== "cancelado" && pode(tipo === "venda" ? "vendas.cancelar" : "compras.cancelar") ? `
         <button class="btn perigo pequeno" data-pedido="cancel" data-id="${o.id}" data-tipo="${tipo}" type="button">Cancelar (estornar)</button>` : ""}
       </td></tr>`).join("")}</tbody></table>`;
 }
@@ -1069,9 +1126,8 @@ function ligarAcoesPedidos() {
 
 // ----- vendas -----
 async function carregarVendas() {
-  const [prod, cont, ord, _cat] = await Promise.all([
-    api("/api/products"), api("/api/contacts?type=cliente"),
-    api("/api/sales-orders"), carregarCategorias(),
+  const [prod, cont, _cat] = await Promise.all([
+    api("/api/products"), api("/api/contacts?type=cliente"), carregarCategorias(),
   ]);
   produtosCache = prod.products; contatosCache = cont.contacts;
   $("venda-cliente").innerHTML = cont.contacts.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")
@@ -1079,7 +1135,13 @@ async function carregarVendas() {
   if (!$("venda-itens").children.length) $("venda-itens").appendChild(linhaItem("venda"));
   if (!$("venda-vencimento").value) $("venda-vencimento").value = hojeISO();
   recalcularPedido("venda");
-  $("vendas-lista").innerHTML = tabelaPedidos(ord.orders, "venda");
+  $("venda-form-painel").classList.toggle("oculto", !pode("vendas.criar"));
+  if (pode("vendas.ver")) {
+    const ord = await api("/api/sales-orders");
+    $("vendas-lista").innerHTML = tabelaPedidos(ord.orders, "venda");
+  } else {
+    $("vendas-lista").innerHTML = '<div class="vazio">Você não tem acesso à lista de pedidos de venda.</div>';
+  }
   ligarAcoesPedidos();
 }
 $("venda-add-item").addEventListener("click", () => { $("venda-itens").appendChild(linhaItem("venda")); recalcularPedido("venda"); });
@@ -1109,9 +1171,8 @@ $("form-venda").addEventListener("submit", async (e) => {
 
 // ----- compras -----
 async function carregarCompras() {
-  const [prod, cont, ord, _cat] = await Promise.all([
-    api("/api/products"), api("/api/contacts?type=fornecedor"),
-    api("/api/purchase-orders"), carregarCategorias(),
+  const [prod, cont, _cat] = await Promise.all([
+    api("/api/products"), api("/api/contacts?type=fornecedor"), carregarCategorias(),
   ]);
   produtosCache = prod.products; contatosCache = cont.contacts;
   $("compra-fornecedor").innerHTML = cont.contacts.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")
@@ -1119,7 +1180,13 @@ async function carregarCompras() {
   if (!$("compra-itens").children.length) $("compra-itens").appendChild(linhaItem("compra"));
   if (!$("compra-vencimento").value) $("compra-vencimento").value = hojeISO();
   recalcularPedido("compra");
-  $("compras-lista").innerHTML = tabelaPedidos(ord.orders, "compra");
+  $("compra-form-painel").classList.toggle("oculto", !pode("compras.criar"));
+  if (pode("compras.ver")) {
+    const ord = await api("/api/purchase-orders");
+    $("compras-lista").innerHTML = tabelaPedidos(ord.orders, "compra");
+  } else {
+    $("compras-lista").innerHTML = '<div class="vazio">Você não tem acesso à lista de pedidos de compra.</div>';
+  }
   ligarAcoesPedidos();
 }
 $("compra-add-item").addEventListener("click", () => { $("compra-itens").appendChild(linhaItem("compra")); recalcularPedido("compra"); });
@@ -1149,14 +1216,31 @@ $("form-compra").addEventListener("submit", async (e) => {
 let finTipo = "";
 let finFiltro = null;
 async function carregarFinanceiro() {
-  await Promise.all([carregarCategorias(), carregarContatosFinanceiro()]);
+  await Promise.all([carregarCategorias(), carregarContatosFinanceiro().catch(() => {})]);
+  $("fluxo-painel").classList.toggle("oculto", !pode("financeiro.fluxo"));
+  const podeConta = podeAlgum("financeiro.receber", "financeiro.pagar");
+  $("conta-painel").classList.toggle("oculto", !podeConta);
+  $("conta-tipo").innerHTML =
+    (pode("financeiro.receber") ? '<option value="receber">A receber</option>' : "") +
+    (pode("financeiro.pagar") ? '<option value="pagar">A pagar</option>' : "");
+  document.querySelectorAll("#fin-tipos button").forEach((b) => {
+    const t = b.dataset.tipo;
+    const ok = t === "" ? podeConta
+      : t === "receber" || t === "recebidas" ? pode("financeiro.receber")
+      : pode("financeiro.pagar");
+    b.classList.toggle("oculto", !ok);
+  });
   if (!$("fluxo-de").value || !$("fluxo-ate").value) {
     const hoje = hojeISO();
     $("fluxo-de").value = hoje.slice(0, 7) + "-01";
     $("fluxo-ate").value = hoje;
     $("conta-vencimento").value = hoje;
   }
-  await Promise.all([carregarFluxo(), carregarContas()]);
+  await Promise.all([
+    pode("financeiro.fluxo") ? carregarFluxo() : Promise.resolve(),
+    podeConta ? carregarContas() : Promise.resolve(
+      $("financeiro-lista").innerHTML = '<div class="vazio">Você não tem acesso às contas.</div>'),
+  ]);
 }
 async function carregarContatosFinanceiro() {
   const r = await api("/api/contacts");
@@ -1173,7 +1257,7 @@ async function carregarFluxo() {
   $("fluxo-pagar").textContent = fmtBRL(f.aPagarCents);
   $("fluxo-projetado").textContent = fmtBRL(f.saldoProjetadoCents);
 }
-$("form-fluxo").addEventListener("submit", async (e) => { e.preventDefault(); carregarFluxo(); });
+$("form-fluxo").addEventListener("submit", async (e) => { e.preventDefault(); if (pode("financeiro.fluxo")) carregarFluxo(); });
 
 async function carregarContas() {
   const qs = new URLSearchParams();
@@ -1284,12 +1368,17 @@ async function carregarRelatorios() {
   }
   const qs = `?from=${$("rel-de").value}&to=${$("rel-ate").value}`;
   const [vendas, fin, est, dre] = await Promise.all([
-    api("/api/reports/sales" + qs),
-    api("/api/reports/finance" + qs),
-    api("/api/reports/stock" + qs),
-    api("/api/reports/dre" + qs),
+    pode("relatorios.vendas") ? api("/api/reports/sales" + qs) : Promise.resolve(null),
+    pode("relatorios.financeiro") ? api("/api/reports/finance" + qs) : Promise.resolve(null),
+    pode("relatorios.estoque") ? api("/api/reports/stock" + qs) : Promise.resolve(null),
+    pode("relatorios.dre") ? api("/api/reports/dre" + qs) : Promise.resolve(null),
   ]);
+  $("rel-painel-vendas").classList.toggle("oculto", !vendas);
+  $("rel-painel-financeiro").classList.toggle("oculto", !fin);
+  $("rel-painel-estoque").classList.toggle("oculto", !est);
+  $("rel-painel-dre").classList.toggle("oculto", !dre);
 
+  if (vendas) {
   // Vendas
   $("rel-vendas-total").textContent = fmtBRL(vendas.totalCents);
   $("rel-vendas-pedidos").textContent = vendas.ordersCount;
@@ -1303,6 +1392,8 @@ async function carregarRelatorios() {
         vendas.byProduct.map((p) => `<tr><td>${esc(p.productName)}</td><td>${esc(p.sku)}</td><td>${p.quantity}</td><td>${fmtBRL(p.totalCents)}</td></tr>`).join("")}</tbody></table>`
     : '<div class="vazio">Nenhum item vendido no período.</div>';
 
+  }
+  if (fin) {
   // Financeiro
   $("rel-fin-recebido").textContent = fmtBRL(fin.realized.recebidoCents);
   $("rel-fin-pago").textContent = fmtBRL(fin.realized.pagoCents);
@@ -1317,6 +1408,8 @@ async function carregarRelatorios() {
         fin.byCategory.map((c) => `<tr><td>${esc(c.category)}</td><td>${fmtBRL(c.receberAmountCents)}</td><td>${fmtBRL(c.receberPaidCents)}</td><td>${fmtBRL(c.pagarAmountCents)}</td><td>${fmtBRL(c.pagarPaidCents)}</td></tr>`).join("")}</tbody></table>`
     : '<div class="vazio">Nenhuma conta lançada.</div>';
 
+  }
+  if (est) {
   // Estoque
   $("rel-est-saldo").textContent = est.totals.balance;
   $("rel-est-custo").textContent = fmtBRL(est.totals.costValueCents);
@@ -1330,6 +1423,8 @@ async function carregarRelatorios() {
         est.idle.map((p) => `<tr><td>${esc(p.productName)}</td><td>${esc(p.sku)}</td><td>${p.balance} ${esc(p.unit)}</td><td>${p.lastExitDate ? fmtData(p.lastExitDate) : "—"}</td></tr>`).join("")}</tbody></table>`
     : '<div class="vazio">Todos os produtos tiveram saída no período.</div>';
 
+  }
+  if (dre) {
   // DRE simplificado
   const tabelaDRE = (rows, total) => rows.length
     ? `<table><thead><tr><th>Categoria</th><th>Valor</th></tr></thead><tbody>${
@@ -1339,6 +1434,7 @@ async function carregarRelatorios() {
   $("rel-dre-receitas").innerHTML = tabelaDRE(dre.receitas, dre.totalReceitasCents);
   $("rel-dre-despesas").innerHTML = tabelaDRE(dre.despesas, dre.totalDespesasCents);
   $("rel-dre-resultado").textContent = fmtBRL(dre.resultadoCents);
+  }
 }
 $("form-relatorios").addEventListener("submit", async (e) => { e.preventDefault(); carregarRelatorios(); });
 
@@ -1452,20 +1548,94 @@ $("plano-portal").addEventListener("click", async () => {
 });
 
 // ---------------- equipe ----------------
-async function carregarEquipe() {
-  const r = await api("/api/users");
-  $("equipe-lista").innerHTML = `<table><thead><tr><th>Nome</th><th>E-mail</th><th>Papel</th></tr></thead><tbody>${
-    r.users.map((u) => `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${u.role === "dono" ? "Dono" : "Funcionário"}</td></tr>`).join("")
-  }</tbody></table>`;
+const PERMS_ARVORE = [
+  ["Produtos", [["produtos.ver", "Ver produtos"], ["produtos.editar", "Cadastrar e editar"]]],
+  ["Contatos", [["contatos.ver", "Ver contatos"], ["contatos.editar", "Cadastrar e editar"]]],
+  ["Estoque", [["estoque.saldos", "Saldos e alertas"], ["estoque.movimentar", "Movimentações"]]],
+  ["Vendas", [["vendas.ver", "Ver pedidos"], ["vendas.criar", "Criar pedidos"], ["vendas.atender", "Atender pedidos"], ["vendas.cancelar", "Cancelar pedidos"]]],
+  ["Compras", [["compras.ver", "Ver pedidos"], ["compras.criar", "Criar pedidos"], ["compras.receber", "Receber pedidos"], ["compras.cancelar", "Cancelar pedidos"]]],
+  ["Financeiro", [["financeiro.receber", "A receber (ver e baixar)"], ["financeiro.pagar", "A pagar (ver e baixar)"], ["financeiro.fluxo", "Fluxo de caixa"], ["financeiro.categorias", "Categorias"]]],
+  ["Relatórios", [["relatorios.vendas", "Vendas"], ["relatorios.financeiro", "Financeiro"], ["relatorios.estoque", "Estoque"], ["relatorios.dre", "DRE"]]],
+];
+const PERMS_PADRAO = ["produtos.ver", "produtos.editar", "contatos.ver", "contatos.editar", "estoque.saldos", "estoque.movimentar", "vendas.ver", "vendas.criar", "vendas.atender"];
+
+function montarArvorePerms(container, marcadas) {
+  const set = new Set(marcadas);
+  container.innerHTML = PERMS_ARVORE.map(([modulo, subs], mi) => `
+    <div class="perms-modulo">
+      <label class="mod-titulo"><input type="checkbox" data-modulo="${mi}"> ${modulo}</label>
+      <div class="perms-subs">${subs.map(([chave, rotulo]) =>
+        `<label><input type="checkbox" data-perm="${chave}" ${set.has(chave) ? "checked" : ""}> ${rotulo}</label>`).join("")}
+      </div>
+    </div>`).join("");
+  container.querySelectorAll("[data-modulo]").forEach((pai) => {
+    const subs = [...pai.closest(".perms-modulo").querySelectorAll("[data-perm]")];
+    const sincronizar = () => {
+      const marc = subs.filter((c) => c.checked).length;
+      pai.checked = marc === subs.length;
+      pai.indeterminate = marc > 0 && marc < subs.length;
+    };
+    sincronizar();
+    pai.addEventListener("change", () => { subs.forEach((c) => { c.checked = pai.checked; }); });
+    subs.forEach((c) => c.addEventListener("change", sincronizar));
+  });
 }
+function lerArvorePerms(container) {
+  return [...container.querySelectorAll("[data-perm]:checked")].map((c) => c.dataset.perm);
+}
+
+let editandoPermsId = null;
+async function carregarEquipe() {
+  if (!$("func-perms").children.length) montarArvorePerms($("func-perms"), PERMS_PADRAO);
+  const r = await api("/api/users");
+  const resumo = (u) => {
+    const mods = PERMS_ARVORE.filter(([, subs]) => subs.some(([k]) => u.permissions.includes(k)))
+      .map(([nome]) => nome);
+    return mods.length ? mods.join(", ") : "Nenhum módulo";
+  };
+  $("equipe-lista").innerHTML = `<table><thead><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Acesso</th><th></th></tr></thead><tbody>${
+    r.users.map((u) => `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${u.role === "dono" ? "Dono" : "Funcionário"}</td>
+      <td>${u.role === "dono" ? "Acesso total" : esc(resumo(u))}</td>
+      <td class="acoes">${u.role !== "dono" && eu.role === "dono"
+        ? `<button class="btn fantasma pequeno" data-perms-user="${u.id}" type="button">Permissões</button>` : ""}</td></tr>`).join("")
+  }</tbody></table>`;
+  document.querySelectorAll("[data-perms-user]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const u = r.users.find((x) => x.id === b.dataset.permsUser);
+      if (!u) return;
+      editandoPermsId = u.id;
+      $("perm-membro-nome").textContent = u.name;
+      montarArvorePerms($("edit-perms"), u.permissions);
+      $("equipe-perm-painel").classList.remove("oculto");
+      $("equipe-perm-painel").scrollIntoView({ behavior: "smooth", block: "start" });
+    }));
+}
+$("perm-cancelar").addEventListener("click", () => {
+  editandoPermsId = null;
+  $("equipe-perm-painel").classList.add("oculto");
+});
+$("perm-salvar").addEventListener("click", async () => {
+  if (!editandoPermsId) return;
+  try {
+    limparErro("perm-erro");
+    await api("/api/users/" + editandoPermsId + "/permissions", {
+      method: "PUT",
+      body: JSON.stringify({ permissions: lerArvorePerms($("edit-perms")) }),
+    });
+    editandoPermsId = null;
+    $("equipe-perm-painel").classList.add("oculto");
+    carregarEquipe();
+  } catch (err) { mostrarErro("perm-erro", err.message); }
+});
 $("form-funcionario").addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
     await api("/api/users", {
       method: "POST",
-      body: JSON.stringify({ name: $("func-nome").value, email: $("func-email").value, password: $("func-senha").value }),
+      body: JSON.stringify({ name: $("func-nome").value, email: $("func-email").value, password: $("func-senha").value, permissions: lerArvorePerms($("func-perms")) }),
     });
     $("form-funcionario").reset();
+    montarArvorePerms($("func-perms"), PERMS_PADRAO);
     $("funcionario-erro").classList.remove("visivel");
     carregarEquipe();
   } catch (err) { mostrarErro("funcionario-erro", err.message); }
