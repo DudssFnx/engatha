@@ -182,7 +182,13 @@ export const PAYMENT_METHODS: PaymentMethod[] = [
   "dinheiro",
 ];
 
-export type SalesOrderStatus = "aberto" | "atendido" | "cancelado";
+export type SalesOrderStatus =
+  | "aberto"
+  | "separando"
+  | "atendido"
+  | "enviado"
+  | "entregue"
+  | "cancelado";
 export type PurchaseOrderStatus = "aberto" | "recebido" | "cancelado";
 export type BillKind = "receber" | "pagar";
 export type BillStatus = "aberta" | "parcial" | "vencida" | "baixada";
@@ -930,7 +936,8 @@ export class EngathaStore {
   ): Result<{ order: SalesOrder; bill: BillView }> {
     const order = this.getSalesOrder(companyId, id);
     if (!order) return fail("nao_encontrado", 404);
-    if (order.status !== "aberto") return fail("transicao_invalida", 422);
+    if (order.status !== "aberto" && order.status !== "separando")
+      return fail("transicao_invalida", 422);
     if (!this.hasStockFor(companyId, order.items)) {
       return fail("estoque_insuficiente", 422);
     }
@@ -984,6 +991,8 @@ export class EngathaStore {
     const order = this.getSalesOrder(companyId, id);
     if (!order) return fail("nao_encontrado", 404);
     if (order.status === "cancelado") return fail("transicao_invalida", 422);
+    if (order.status === "enviado" || order.status === "entregue")
+      return fail("transicao_invalida", 422);
     if (order.status === "atendido") {
       const bill = order.billId ? this.bills.get(order.billId) : undefined;
       if (bill && this.paidOf(bill) > 0) {
@@ -1004,6 +1013,56 @@ export class EngathaStore {
     order.status = "cancelado";
     order.updatedAt = now();
     return { ok: true, value: order };
+  }
+
+  /**
+   * Etapa manual do pedido de venda (sem efeito colateral): aberto ↔
+   * separando antes do atendimento; atendido ↔ enviado ↔ entregue depois.
+   * Entrar em "atendido" é só pelo atendimento (baixa estoque e gera a
+   * conta) e sair para "cancelado" é só pelo cancelamento.
+   */
+  setSalesOrderStage(
+    companyId: string,
+    id: string,
+    stage: SalesOrderStatus,
+  ): Result<SalesOrder> {
+    const order = this.getSalesOrder(companyId, id);
+    if (!order) return fail("nao_encontrado", 404);
+    const pares: Record<string, SalesOrderStatus[]> = {
+      aberto: ["separando"],
+      separando: ["aberto"],
+      atendido: ["enviado"],
+      enviado: ["atendido", "entregue"],
+      entregue: ["enviado"],
+    };
+    if (!(pares[order.status] ?? []).includes(stage)) {
+      return fail("transicao_invalida", 422);
+    }
+    order.status = stage;
+    order.updatedAt = now();
+    return { ok: true, value: order };
+  }
+
+  /** Duplica o pedido como um novo pedido aberto, com os mesmos itens e valores. */
+  duplicateSalesOrder(
+    companyId: string,
+    userId: string,
+    id: string,
+  ): Result<SalesOrder> {
+    const original = this.getSalesOrder(companyId, id);
+    if (!original) return fail("nao_encontrado", 404);
+    return this.createSalesOrder(companyId, userId, {
+      contactId: original.contactId,
+      items: original.items.map((i) => ({
+        productId: i.productId,
+        quantity: i.quantity,
+        unitValueCents: i.unitValueCents,
+      })),
+      discountCents: original.discountCents,
+      dueDate: original.dueDate,
+      paymentMethod: original.paymentMethod,
+      category: original.category,
+    });
   }
 
   // ------------------------------------------------------------ pedidos de compra
@@ -1126,6 +1185,27 @@ export class EngathaStore {
    * Cancelar compra recebida estorna o estoque (saída) e cancela a conta
    * a pagar — só sem baixa na conta e com saldo para o estorno.
    */
+  /** Duplica o pedido de compra como um novo pedido aberto, itens e valores iguais. */
+  duplicatePurchaseOrder(
+    companyId: string,
+    userId: string,
+    id: string,
+  ): Result<PurchaseOrder> {
+    const original = this.getPurchaseOrder(companyId, id);
+    if (!original) return fail("nao_encontrado", 404);
+    return this.createPurchaseOrder(companyId, userId, {
+      contactId: original.contactId,
+      items: original.items.map((i) => ({
+        productId: i.productId,
+        quantity: i.quantity,
+        unitValueCents: i.unitValueCents,
+      })),
+      dueDate: original.dueDate,
+      paymentMethod: original.paymentMethod,
+      category: original.category,
+    });
+  }
+
   cancelPurchaseOrder(
     companyId: string,
     userId: string,
@@ -1493,7 +1573,7 @@ export class EngathaStore {
     const orders = [...this.salesOrders.values()].filter(
       (o) =>
         o.companyId === companyId &&
-        o.status === "atendido" &&
+        o.status !== "cancelado" &&
         o.attendedAt !== null &&
         spDateStr(o.attendedAt) >= period.from &&
         spDateStr(o.attendedAt) <= period.to,
@@ -1770,7 +1850,7 @@ export class EngathaStore {
     const vendas = [...this.salesOrders.values()].filter(
       (o) =>
         o.companyId === companyId &&
-        o.status === "atendido" &&
+        o.status !== "cancelado" &&
         o.attendedAt !== null &&
         spDateStr(o.attendedAt).slice(0, 7) === month,
     );
@@ -1805,7 +1885,7 @@ export class EngathaStore {
       const doMes = [...this.salesOrders.values()].filter(
         (o) =>
           o.companyId === companyId &&
-          o.status === "atendido" &&
+          o.status !== "cancelado" &&
           o.attendedAt !== null &&
           spDateStr(o.attendedAt).slice(0, 7) === m,
       );
