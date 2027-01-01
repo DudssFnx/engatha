@@ -48,6 +48,7 @@ import {
   BillKind,
   BillFilter,
   PLAN_LIST,
+  hasPermission,
 } from "./store.js";
 import {
   BillingProvider,
@@ -139,6 +140,53 @@ function invalid(reply: FastifyReply): void {
   reply.code(400).send({ error: "dados_invalidos" });
 }
 
+// ------------------------------------------------- limite de tentativas
+// Proteção das rotas públicas de auth contra força bruta / cadastro em
+// massa (credential stuffing): janela deslizante em memória, por chave.
+// Login conta só falhas (sucesso limpa a chave); cadastro conta tentativas.
+
+class AttemptLimiter {
+  private hits = new Map<string, number[]>();
+
+  constructor(
+    private max: number,
+    private windowMs: number,
+  ) {}
+
+  /** Segundos até liberar, ou 0 se a chave ainda pode tentar. */
+  retryAfterSeconds(key: string, now = Date.now()): number {
+    const recent = this.prune(key, now);
+    if (recent.length < this.max) return 0;
+    return Math.max(1, Math.ceil((recent[0] + this.windowMs - now) / 1000));
+  }
+
+  record(key: string, now = Date.now()): void {
+    const recent = this.prune(key, now);
+    recent.push(now);
+    this.hits.set(key, recent);
+  }
+
+  clear(key: string): void {
+    this.hits.delete(key);
+  }
+
+  private prune(key: string, now: number): number[] {
+    const recent = (this.hits.get(key) ?? []).filter(
+      (t) => now - t < this.windowMs,
+    );
+    if (recent.length === 0) this.hits.delete(key);
+    else this.hits.set(key, recent);
+    return recent;
+  }
+}
+
+function tooManyAttempts(reply: FastifyReply, retryAfter: number): void {
+  reply
+    .code(429)
+    .header("Retry-After", String(retryAfter))
+    .send({ error: "muitas_tentativas", retryAfterSeconds: retryAfter });
+}
+
 // ------------------------------------------------------------ CSV (Fase 4)
 
 /** Valor em centavos como texto de planilha brasileira: 123456 → "1.234,56". */
@@ -186,7 +234,11 @@ export function buildApp(
 ): BuiltApp {
   const store = new EngathaStore();
   const billing = opts.billing ?? createBillingProvider();
-  const app = Fastify({ logger: false });
+  // trustProxy: atrás do proxy do Render, req.ip é o IP real do visitante
+  // (sem isso todos compartilhariam o IP do proxy nos limites abaixo).
+  const app = Fastify({ logger: false, trustProxy: true });
+  const loginLimiter = new AttemptLimiter(8, 15 * 60 * 1000);
+  const registerLimiter = new AttemptLimiter(10, 60 * 60 * 1000);
 
   if (opts.onMutate) {
     const onMutate = opts.onMutate;
@@ -215,6 +267,9 @@ export function buildApp(
   // ---------------------------------------------------------- auth
 
   app.post("/api/auth/register", async (req, reply) => {
+    const wait = registerLimiter.retryAfterSeconds(req.ip);
+    if (wait > 0) return tooManyAttempts(reply, wait);
+    registerLimiter.record(req.ip);
     const b = bodyOf(req);
     if (
       !isStr(b.companyName, 2) ||
@@ -237,7 +292,12 @@ export function buildApp(
   app.post("/api/auth/login", async (req, reply) => {
     const b = bodyOf(req);
     if (!isStr(b.email, 3) || !isStr(b.password, 1)) return invalid(reply);
+    const key = `${req.ip}|${(b.email as string).trim().toLowerCase()}`;
+    const wait = loginLimiter.retryAfterSeconds(key);
+    if (wait > 0) return tooManyAttempts(reply, wait);
     const result = store.login(b.email as string, b.password as string);
+    if (result.ok) loginLimiter.clear(key);
+    else loginLimiter.record(key);
     sendResult(reply, result);
   });
 
@@ -253,6 +313,13 @@ export function buildApp(
     req.user = user;
   };
 
+  // Controle de acesso por módulos (categoria/subcategoria): o dono passa
+  // sempre; o funcionário precisa da chave da área.
+  const can = (req: FastifyRequest, ...keys: string[]) =>
+    keys.some((k) => hasPermission(req.user!, k));
+  const semPermissao = (reply: FastifyReply) =>
+    reply.code(403).send({ error: "sem_permissao" });
+
   app.post("/api/auth/logout", { preHandler: requireAuth }, async (req, reply) => {
     const header = req.headers.authorization ?? "";
     store.logout(header.slice(7));
@@ -267,6 +334,7 @@ export function buildApp(
   // ---------------------------------------------------------- usuários (equipe)
 
   app.get("/api/users", { preHandler: requireAuth }, async (req, reply) => {
+    if (req.user!.role !== "dono") return semPermissao(reply);
     reply.send({ users: store.listUsers(req.user!.companyId) });
   });
 
@@ -287,13 +355,31 @@ export function buildApp(
       name: b.name as string,
       email: b.email as string,
       password: b.password as string,
+      permissions: Array.isArray(b.permissions)
+        ? (b.permissions as string[])
+        : undefined,
     });
     sendResult(reply, result, 201);
+  });
+
+  app.put("/api/users/:id/permissions", { preHandler: requireAuth }, async (req, reply) => {
+    if (req.user!.role !== "dono") return semPermissao(reply);
+    const b = bodyOf(req);
+    if (!Array.isArray(b.permissions)) return invalid(reply);
+    const { id } = req.params as { id: string };
+    sendResult(
+      reply,
+      store.setUserPermissions(req.user!.companyId, id, b.permissions as string[]),
+    );
   });
 
   // ---------------------------------------------------------- produtos
 
   app.get("/api/products", { preHandler: requireAuth }, async (req, reply) => {
+    // Quem monta pedido (vendas/compras) enxerga a lista para escolher itens.
+    if (!can(req, "produtos.ver", "vendas.criar", "compras.criar")) {
+      return semPermissao(reply);
+    }
     const q = (req.query as Record<string, string>).search ?? "";
     reply.send({ products: store.listProducts(req.user!.companyId, q) });
   });
@@ -321,12 +407,16 @@ export function buildApp(
   }
 
   app.post("/api/products", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "produtos.editar")) return semPermissao(reply);
     const input = productInput(req);
     if (!input) return invalid(reply);
     sendResult(reply, store.createProduct(req.user!.companyId, input), 201);
   });
 
   app.get("/api/products/:id", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "produtos.ver", "vendas.criar", "compras.criar")) {
+      return semPermissao(reply);
+    }
     const { id } = req.params as { id: string };
     const product = store.getProduct(req.user!.companyId, id);
     if (!product) return reply.code(404).send({ error: "nao_encontrado" });
@@ -334,6 +424,7 @@ export function buildApp(
   });
 
   app.put("/api/products/:id", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "produtos.editar")) return semPermissao(reply);
     const input = productInput(req);
     if (!input) return invalid(reply);
     const { id } = req.params as { id: string };
@@ -341,6 +432,7 @@ export function buildApp(
   });
 
   app.delete("/api/products/:id", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "produtos.editar")) return semPermissao(reply);
     const { id } = req.params as { id: string };
     sendResult(reply, store.deleteProduct(req.user!.companyId, id));
   });
@@ -348,6 +440,12 @@ export function buildApp(
   // ---------------------------------------------------------- contatos
 
   app.get("/api/contacts", { preHandler: requireAuth }, async (req, reply) => {
+    if (
+      !can(req, "contatos.ver", "vendas.criar", "compras.criar",
+        "financeiro.receber", "financeiro.pagar")
+    ) {
+      return semPermissao(reply);
+    }
     const type = (req.query as Record<string, string>).type as
       | ContactType
       | undefined;
@@ -375,12 +473,14 @@ export function buildApp(
   }
 
   app.post("/api/contacts", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "contatos.editar")) return semPermissao(reply);
     const input = contactInput(req);
     if (!input) return invalid(reply);
     sendResult(reply, store.createContact(req.user!.companyId, input), 201);
   });
 
   app.put("/api/contacts/:id", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "contatos.editar")) return semPermissao(reply);
     const input = contactInput(req);
     if (!input) return invalid(reply);
     const { id } = req.params as { id: string };
@@ -388,6 +488,7 @@ export function buildApp(
   });
 
   app.delete("/api/contacts/:id", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "contatos.editar")) return semPermissao(reply);
     const { id } = req.params as { id: string };
     sendResult(reply, store.deleteContact(req.user!.companyId, id));
   });
@@ -395,14 +496,17 @@ export function buildApp(
   // ---------------------------------------------------------- estoque
 
   app.get("/api/stock/balances", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "estoque.saldos")) return semPermissao(reply);
     reply.send({ balances: store.balances(req.user!.companyId) });
   });
 
   app.get("/api/stock/alerts", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "estoque.saldos")) return semPermissao(reply);
     reply.send({ alerts: store.lowStockAlerts(req.user!.companyId) });
   });
 
   app.get("/api/stock/movements", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "estoque.saldos")) return semPermissao(reply);
     const productId = (req.query as Record<string, string>).productId;
     reply.send({
       movements: store.listMovements(req.user!.companyId, productId),
@@ -410,6 +514,7 @@ export function buildApp(
   });
 
   app.post("/api/stock/movements", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "estoque.movimentar")) return semPermissao(reply);
     const b = bodyOf(req);
     if (
       !isStr(b.productId, 1) ||
@@ -431,10 +536,12 @@ export function buildApp(
   // ---------------------------------------------------------- pedidos de venda
 
   app.get("/api/sales-orders", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "vendas.ver")) return semPermissao(reply);
     reply.send({ orders: store.listSalesOrders(req.user!.companyId) });
   });
 
   app.post("/api/sales-orders", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "vendas.criar")) return semPermissao(reply);
     const b = bodyOf(req);
     const items = orderItemsInput(b);
     if (
@@ -459,6 +566,7 @@ export function buildApp(
   });
 
   app.get("/api/sales-orders/:id", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "vendas.ver")) return semPermissao(reply);
     const { id } = req.params as { id: string };
     const order = store.getSalesOrder(req.user!.companyId, id);
     if (!order) return reply.code(404).send({ error: "nao_encontrado" });
@@ -477,6 +585,7 @@ export function buildApp(
   }
 
   app.post("/api/sales-orders/:id/attend", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "vendas.atender")) return semPermissao(reply);
     const opts = settleOpts(req);
     if (!opts) return invalid(reply);
     const { id } = req.params as { id: string };
@@ -484,6 +593,7 @@ export function buildApp(
   });
 
   app.post("/api/sales-orders/:id/cancel", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "vendas.cancelar")) return semPermissao(reply);
     const { id } = req.params as { id: string };
     sendResult(reply, store.cancelSalesOrder(req.user!.companyId, req.user!.id, id));
   });
@@ -491,10 +601,12 @@ export function buildApp(
   // ---------------------------------------------------------- pedidos de compra
 
   app.get("/api/purchase-orders", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "compras.ver")) return semPermissao(reply);
     reply.send({ orders: store.listPurchaseOrders(req.user!.companyId) });
   });
 
   app.post("/api/purchase-orders", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "compras.criar")) return semPermissao(reply);
     const b = bodyOf(req);
     const items = orderItemsInput(b);
     if (
@@ -517,6 +629,7 @@ export function buildApp(
   });
 
   app.get("/api/purchase-orders/:id", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "compras.ver")) return semPermissao(reply);
     const { id } = req.params as { id: string };
     const order = store.getPurchaseOrder(req.user!.companyId, id);
     if (!order) return reply.code(404).send({ error: "nao_encontrado" });
@@ -524,6 +637,7 @@ export function buildApp(
   });
 
   app.post("/api/purchase-orders/:id/receive", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "compras.receber")) return semPermissao(reply);
     const opts = settleOpts(req);
     if (!opts) return invalid(reply);
     const { id } = req.params as { id: string };
@@ -531,6 +645,7 @@ export function buildApp(
   });
 
   app.post("/api/purchase-orders/:id/cancel", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "compras.cancelar")) return semPermissao(reply);
     const { id } = req.params as { id: string };
     sendResult(reply, store.cancelPurchaseOrder(req.user!.companyId, req.user!.id, id));
   });
@@ -550,7 +665,18 @@ export function buildApp(
     ) {
       return invalid(reply);
     }
-    reply.send({ bills: store.listBills(req.user!.companyId, { kind, filter }) });
+    const podeReceber = can(req, "financeiro.receber");
+    const podePagar = can(req, "financeiro.pagar");
+    if (!podeReceber && !podePagar) return semPermissao(reply);
+    if (kind === "receber" && !podeReceber) return semPermissao(reply);
+    if (kind === "pagar" && !podePagar) return semPermissao(reply);
+    let bills = store.listBills(req.user!.companyId, { kind, filter });
+    if (!kind) {
+      bills = bills.filter((b) =>
+        b.kind === "receber" ? podeReceber : podePagar,
+      );
+    }
+    reply.send({ bills });
   });
 
   app.post("/api/finance/bills", { preHandler: requireAuth }, async (req, reply) => {
@@ -565,6 +691,11 @@ export function buildApp(
       (b.category !== undefined && typeof b.category !== "string")
     ) {
       return invalid(reply);
+    }
+    if (
+      !can(req, b.kind === "receber" ? "financeiro.receber" : "financeiro.pagar")
+    ) {
+      return semPermissao(reply);
     }
     const result = store.createBill(req.user!.companyId, req.user!.id, {
       kind: b.kind as BillKind,
@@ -588,6 +719,15 @@ export function buildApp(
       return invalid(reply);
     }
     const { id } = req.params as { id: string };
+    const alvo = store
+      .listBills(req.user!.companyId)
+      .find((x) => x.id === id);
+    if (!alvo) return reply.code(404).send({ error: "nao_encontrado" });
+    if (
+      !can(req, alvo.kind === "receber" ? "financeiro.receber" : "financeiro.pagar")
+    ) {
+      return semPermissao(reply);
+    }
     const result = store.payBill(req.user!.companyId, req.user!.id, id, {
       amountCents: b.amountCents as number,
       date: b.date as string | undefined,
@@ -597,6 +737,7 @@ export function buildApp(
   });
 
   app.get("/api/finance/cashflow", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "financeiro.fluxo")) return semPermissao(reply);
     const q = req.query as Record<string, string>;
     if (
       (q.from !== undefined && !isDateStr(q.from)) ||
@@ -608,13 +749,43 @@ export function buildApp(
   });
 
   app.get("/api/finance/categories", { preHandler: requireAuth }, async (req, reply) => {
+    if (
+      !can(req, "financeiro.categorias", "financeiro.receber", "financeiro.pagar")
+    ) {
+      return semPermissao(reply);
+    }
     reply.send({ categories: store.listCategories(req.user!.companyId) });
   });
 
   // ---------------------------------------------------------- dashboard
 
   app.get("/api/dashboard", { preHandler: requireAuth }, async (req, reply) => {
-    reply.send(store.dashboard(req.user!.companyId));
+    const d = store.dashboard(req.user!.companyId);
+    const out: Record<string, unknown> = { ...d };
+    if (!can(req, "vendas.ver")) {
+      out.vendasMesCents = null;
+      out.vendasMesCount = null;
+      out.ultimosPedidos = [];
+    }
+    if (!can(req, "compras.ver")) out.ultimasCompras = [];
+    const rec = can(req, "financeiro.receber");
+    const pag = can(req, "financeiro.pagar");
+    if (!rec) out.aReceberAbertoCents = null;
+    if (!pag) out.aPagarAbertoCents = null;
+    if (!rec && !pag) {
+      out.vencidasCount = null;
+      out.vencidasCents = null;
+    } else if (rec !== pag) {
+      const venc = store
+        .listBills(req.user!.companyId, { filter: "vencidas" })
+        .filter((b) => (rec ? b.kind === "receber" : b.kind === "pagar"));
+      out.vencidasCount = venc.length;
+      out.vencidasCents = venc.reduce((sum, b) => sum + b.remainingCents, 0);
+    }
+    if (!can(req, "produtos.ver")) out.produtosCount = null;
+    if (!can(req, "contatos.ver")) out.contatosCount = null;
+    if (!can(req, "estoque.saldos")) out.alertasEstoque = null;
+    reply.send(out);
   });
 
   // ---------------------------------------------------------- relatórios (Fase 4)
@@ -632,24 +803,28 @@ export function buildApp(
   }
 
   app.get("/api/reports/sales", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "relatorios.vendas")) return semPermissao(reply);
     const period = reportQuery(req, reply);
     if (!period) return;
     reply.send(store.reportSales(req.user!.companyId, period.from, period.to));
   });
 
   app.get("/api/reports/finance", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "relatorios.financeiro")) return semPermissao(reply);
     const period = reportQuery(req, reply);
     if (!period) return;
     reply.send(store.reportFinance(req.user!.companyId, period.from, period.to));
   });
 
   app.get("/api/reports/stock", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "relatorios.estoque")) return semPermissao(reply);
     const period = reportQuery(req, reply);
     if (!period) return;
     reply.send(store.reportStock(req.user!.companyId, period.from, period.to));
   });
 
   app.get("/api/reports/dre", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "relatorios.dre")) return semPermissao(reply);
     const period = reportQuery(req, reply);
     if (!period) return;
     reply.send(store.reportDRE(req.user!.companyId, period.from, period.to));
@@ -658,6 +833,7 @@ export function buildApp(
   // CSV de cada relatório: mesmos números da tela, em planilha brasileira.
 
   app.get("/api/reports/sales.csv", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "relatorios.vendas")) return semPermissao(reply);
     const period = reportQuery(req, reply);
     if (!period) return;
     const r = store.reportSales(req.user!.companyId, period.from, period.to);
@@ -682,6 +858,7 @@ export function buildApp(
   });
 
   app.get("/api/reports/finance.csv", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "relatorios.financeiro")) return semPermissao(reply);
     const period = reportQuery(req, reply);
     if (!period) return;
     const r = store.reportFinance(req.user!.companyId, period.from, period.to);
@@ -721,6 +898,7 @@ export function buildApp(
   });
 
   app.get("/api/reports/stock.csv", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "relatorios.estoque")) return semPermissao(reply);
     const period = reportQuery(req, reply);
     if (!period) return;
     const r = store.reportStock(req.user!.companyId, period.from, period.to);
@@ -746,6 +924,7 @@ export function buildApp(
   });
 
   app.get("/api/reports/dre.csv", { preHandler: requireAuth }, async (req, reply) => {
+    if (!can(req, "relatorios.dre")) return semPermissao(reply);
     const period = reportQuery(req, reply);
     if (!period) return;
     const r = store.reportDRE(req.user!.companyId, period.from, period.to);
