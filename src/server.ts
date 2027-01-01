@@ -537,7 +537,19 @@ export function buildApp(
 
   app.get("/api/sales-orders", { preHandler: requireAuth }, async (req, reply) => {
     if (!can(req, "vendas.ver")) return semPermissao(reply);
-    reply.send({ orders: store.listSalesOrders(req.user!.companyId) });
+    const q = req.query as Record<string, string>;
+    if (
+      q.status !== undefined &&
+      !["aberto", "atendido", "cancelado"].includes(q.status)
+    ) {
+      return invalid(reply);
+    }
+    reply.send({
+      orders: store.listSalesOrders(req.user!.companyId, {
+        search: q.search,
+        status: q.status,
+      }),
+    });
   });
 
   app.post("/api/sales-orders", { preHandler: requireAuth }, async (req, reply) => {
@@ -570,8 +582,27 @@ export function buildApp(
     const { id } = req.params as { id: string };
     const order = store.getSalesOrder(req.user!.companyId, id);
     if (!order) return reply.code(404).send({ error: "nao_encontrado" });
-    reply.send(order);
+    reply.send({ ...order, bill: resumoConta(req, order.billId, "financeiro.receber") });
   });
+
+  // Resumo da conta gerada pelo pedido (só para quem tem o módulo do tipo).
+  function resumoConta(
+    req: FastifyRequest,
+    billId: string | null,
+    chave: string,
+  ): { status: string; paidCents: number; remainingCents: number; dueDate: string } | null {
+    if (!billId || !can(req, chave)) return null;
+    const bill = store
+      .listBills(req.user!.companyId)
+      .find((b) => b.id === billId);
+    if (!bill) return null;
+    return {
+      status: bill.status,
+      paidCents: bill.paidCents,
+      remainingCents: bill.remainingCents,
+      dueDate: bill.dueDate,
+    };
+  }
 
   function settleOpts(req: FastifyRequest) {
     const b = bodyOf(req);
@@ -602,7 +633,19 @@ export function buildApp(
 
   app.get("/api/purchase-orders", { preHandler: requireAuth }, async (req, reply) => {
     if (!can(req, "compras.ver")) return semPermissao(reply);
-    reply.send({ orders: store.listPurchaseOrders(req.user!.companyId) });
+    const q = req.query as Record<string, string>;
+    if (
+      q.status !== undefined &&
+      !["aberto", "recebido", "cancelado"].includes(q.status)
+    ) {
+      return invalid(reply);
+    }
+    reply.send({
+      orders: store.listPurchaseOrders(req.user!.companyId, {
+        search: q.search,
+        status: q.status,
+      }),
+    });
   });
 
   app.post("/api/purchase-orders", { preHandler: requireAuth }, async (req, reply) => {
@@ -633,7 +676,7 @@ export function buildApp(
     const { id } = req.params as { id: string };
     const order = store.getPurchaseOrder(req.user!.companyId, id);
     if (!order) return reply.code(404).send({ error: "nao_encontrado" });
-    reply.send(order);
+    reply.send({ ...order, bill: resumoConta(req, order.billId, "financeiro.pagar") });
   });
 
   app.post("/api/purchase-orders/:id/receive", { preHandler: requireAuth }, async (req, reply) => {
@@ -785,7 +828,39 @@ export function buildApp(
     if (!can(req, "produtos.ver")) out.produtosCount = null;
     if (!can(req, "contatos.ver")) out.contatosCount = null;
     if (!can(req, "estoque.saldos")) out.alertasEstoque = null;
+    if (!can(req, "vendas.ver")) out.vendasPorMes = null;
+    if (!rec) out.recebidoMesCents = null;
+    if (!pag) out.pagoMesCents = null;
+    const filtraContas = (lista: unknown) =>
+      (lista as { kind: string }[]).filter((b) =>
+        b.kind === "receber" ? rec : pag,
+      );
+    out.vencidasLista = filtraContas(d.vencidasLista);
+    out.aVencerLista = filtraContas(d.aVencerLista);
     reply.send(out);
+  });
+
+  // ---------------------------------------------------------- busca global
+
+  app.get("/api/search", { preHandler: requireAuth }, async (req, reply) => {
+    const q = (req.query as Record<string, string>).q ?? "";
+    const r = store.search(req.user!.companyId, q);
+    const rec = can(req, "financeiro.receber");
+    const pag = can(req, "financeiro.pagar");
+    reply.send({
+      products: can(req, "produtos.ver", "vendas.criar", "compras.criar")
+        ? r.products
+        : [],
+      contacts: can(
+        req, "contatos.ver", "vendas.criar", "compras.criar",
+        "financeiro.receber", "financeiro.pagar",
+      )
+        ? r.contacts
+        : [],
+      salesOrders: can(req, "vendas.ver") ? r.salesOrders : [],
+      purchaseOrders: can(req, "compras.ver") ? r.purchaseOrders : [],
+      bills: r.bills.filter((b) => (b.kind === "receber" ? rec : pag)),
+    });
   });
 
   // ---------------------------------------------------------- relatórios (Fase 4)
