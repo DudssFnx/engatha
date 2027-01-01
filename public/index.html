@@ -80,6 +80,41 @@
   .perms-subs label{display:flex; align-items:center; gap:8px; cursor:pointer; min-height:32px; color:var(--texto)}
   .perms-arvore input[type="checkbox"]{width:20px; height:20px; accent-color:var(--destaque); flex:none}
   .erro.visivel{display:block}
+  .busca-global{position:relative; padding:2px 14px 10px}
+  .busca-global input{width:100%; background:var(--base); color:var(--texto); border:1px solid var(--secundaria-suave); border-radius:10px; padding:10px 12px; font:inherit}
+  .busca-global input::placeholder{color:var(--texto-suave)}
+  #busca-resultados{position:absolute; left:14px; right:14px; top:calc(100% - 6px); background:var(--superficie); color:var(--texto); border:1px solid var(--borda); border-radius:12px; box-shadow:0 14px 34px rgba(43,38,32,.25); max-height:60vh; overflow-y:auto; z-index:60; padding:6px}
+  .busca-grupo{font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--texto-suave); padding:8px 8px 2px}
+  .busca-item{display:flex; justify-content:space-between; align-items:center; gap:10px; width:100%; text-align:left; background:none; border:none; padding:9px 8px; border-radius:8px; cursor:pointer; color:var(--texto); font:inherit}
+  .busca-item:hover{background:var(--base)}
+  .busca-item .detalhe{color:var(--texto-suave); font-size:13px; white-space:nowrap}
+  .graf-barras{display:flex; align-items:flex-end; gap:10px; height:158px; margin-top:12px}
+  .graf-col{flex:1; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; gap:5px; height:100%; min-width:0}
+  .graf-barra{width:100%; max-width:54px; background:var(--secundaria-suave); border-radius:6px 6px 0 0; min-height:3px}
+  .graf-barra.atual{background:var(--destaque)}
+  .graf-valor{font-size:12px; font-weight:700; color:var(--secundaria); white-space:nowrap}
+  .graf-rotulo{font-size:11px; color:var(--texto-suave)}
+  .graf-linha{display:grid; grid-template-columns:78px 1fr auto; align-items:center; gap:10px; margin-top:10px}
+  .graf-linha .nome{color:var(--secundaria); font-weight:600}
+  .graf-trilha{background:var(--base); border:1px solid var(--borda); border-radius:999px; height:14px; overflow:hidden}
+  .graf-preench{height:100%; background:var(--destaque)}
+  .graf-preench.pago{background:var(--secundaria-suave)}
+  .aviso-item{display:flex; justify-content:space-between; align-items:center; gap:10px; width:100%; text-align:left; padding:11px 12px; border:1px solid var(--borda); border-radius:10px; margin-bottom:8px; background:var(--superficie); cursor:pointer; font:inherit; color:var(--texto)}
+  .aviso-item:hover{border-color:var(--destaque)}
+  .drawer{position:fixed; inset:0; z-index:70; background:rgba(43,38,32,.45); display:flex; justify-content:flex-end}
+  .drawer.oculto{display:none}
+  .drawer-caixa{background:var(--superficie); width:min(500px,100%); height:100%; overflow-y:auto; padding:20px; box-shadow:-16px 0 40px rgba(43,38,32,.25); animation:drawerEntra .22s ease}
+  @keyframes drawerEntra{from{transform:translateX(44px); opacity:.4} to{transform:none; opacity:1}}
+  #print-area{display:none}
+  @media print{
+    body>*{display:none !important}
+    #print-area{display:block !important; color:#000; font-family:Georgia, "Times New Roman", serif; padding:8mm}
+    #print-area h1{font-size:22px; margin-bottom:2px}
+    #print-area h2{font-size:16px; margin:14px 0 8px}
+    #print-area table{width:100%; border-collapse:collapse; margin-top:10px}
+    #print-area th, #print-area td{border-bottom:1px solid #999; padding:6px 4px; text-align:left; font-size:13px}
+    #print-area .totais{margin-top:12px; text-align:right; font-size:14px}
+  }
 
   /* ---------- app logado ---------- */
   .app{display:grid; grid-template-columns:230px 1fr; min-height:100vh}
@@ -234,6 +269,10 @@
     </div>
     <div class="menu-itens" id="menu-itens">
     <div class="empresa" id="menu-empresa"></div>
+    <div class="busca-global">
+      <input id="busca-global" type="text" placeholder="Buscar… (Ctrl+K)" autocomplete="off" aria-label="Busca global">
+      <div id="busca-resultados" class="oculto"></div>
+    </div>
     <button data-view="inicio" class="ativo" type="button">Início</button>
     <button data-view="produtos" type="button">Produtos</button>
     <button data-view="contatos" type="button">Contatos</button>
@@ -260,6 +299,12 @@
         <div class="cartao"><div class="numero" id="card-vencidas">–</div><div class="rotulo">contas vencidas</div></div>
         <div class="cartao"><div class="numero" id="card-produtos">–</div><div class="rotulo">produtos cadastrados</div></div>
         <div class="cartao"><div class="numero" id="card-alertas">–</div><div class="rotulo">produtos em estoque baixo</div></div>
+      </div>
+      <div id="inicio-avisos"></div>
+      <div class="painel oculto" id="inicio-graficos">
+        <h3>Movimento dos últimos 6 meses</h3>
+        <div id="graf-vendas"></div>
+        <div id="graf-recebido-pago"></div>
       </div>
       <div id="inicio-billing"></div>
       <div id="inicio-alertas"></div>
@@ -383,6 +428,11 @@
         </form>
       </div>
       <div class="erro" id="vendas-erro" role="alert" style="margin-bottom:14px"></div>
+      <div class="barra">
+        <div class="campo"><label for="venda-busca">Buscar por número ou cliente</label><input id="venda-busca" type="text" placeholder="Ex.: 12 ou Ana"></div>
+        <div class="campo"><label for="venda-status">Situação</label>
+          <select id="venda-status"><option value="">Todas</option><option value="aberto">Abertos</option><option value="atendido">Atendidos</option><option value="cancelado">Cancelados</option></select></div>
+      </div>
       <div id="vendas-lista"></div>
     </section>
 
@@ -412,6 +462,11 @@
         </form>
       </div>
       <div class="erro" id="compras-erro" role="alert" style="margin-bottom:14px"></div>
+      <div class="barra">
+        <div class="campo"><label for="compra-busca">Buscar por número ou fornecedor</label><input id="compra-busca" type="text" placeholder="Ex.: 7 ou Papelaria"></div>
+        <div class="campo"><label for="compra-status">Situação</label>
+          <select id="compra-status"><option value="">Todas</option><option value="aberto">Abertos</option><option value="recebido">Recebidos</option><option value="cancelado">Cancelados</option></select></div>
+      </div>
       <div id="compras-lista"></div>
     </section>
 
@@ -625,6 +680,18 @@
     </section>
   </main>
 </div>
+
+<div id="pedido-drawer" class="drawer oculto">
+  <div class="drawer-caixa">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px">
+      <h3 id="drawer-titulo" style="color:var(--secundaria)">Pedido</h3>
+      <button class="btn fantasma pequeno" id="drawer-fechar" type="button">Fechar</button>
+    </div>
+    <div id="drawer-corpo" style="margin-top:12px"></div>
+  </div>
+</div>
+
+<div id="print-area"></div>
 
 <script>
 "use strict";
@@ -847,6 +914,8 @@ async function carregarInicio() {
           <td>${o.number}</td><td>${fmtData(o.createdAt)}</td><td>${esc(o.contactName)}</td>
           <td>${fmtBRL(o.totalCents)}</td><td>${badge(o.status)}</td></tr>`).join("")}</tbody></table>`
     : '<div class="vazio">Nenhum pedido de venda ainda.</div>';
+  renderAvisos(d);
+  renderGraficos(d);
   try {
     const b = await api("/api/billing");
     $("inicio-billing").innerHTML =
@@ -856,6 +925,129 @@ async function carregarInicio() {
           ? `<div class="alerta"><strong>Assinatura cancelada.</strong> A empresa voltou ao plano Grátis. <button class="btn pequeno" type="button" onclick="irParaPlanos()">Ver planos</button></div>`
           : "";
   } catch (_) { $("inicio-billing").innerHTML = ""; }
+}
+
+const MESES_CURTO = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+function rotuloMes(yyyyMm) {
+  const [ano, mes] = yyyyMm.split("-");
+  return MESES_CURTO[Number(mes) - 1] + "/" + ano.slice(2);
+}
+function renderGraficos(d) {
+  const painel = $("inicio-graficos");
+  const temVendas = Array.isArray(d.vendasPorMes);
+  const temFluxo = d.recebidoMesCents !== null || d.pagoMesCents !== null;
+  painel.classList.toggle("oculto", !temVendas && !temFluxo);
+  if (temVendas) {
+    const max = Math.max(...d.vendasPorMes.map((m) => m.totalCents), 1);
+    $("graf-vendas").innerHTML = "<h4 style='color:var(--secundaria)'>Vendas por mês</h4>" +
+      `<div class="graf-barras">${d.vendasPorMes.map((m, i) => `
+        <div class="graf-col">
+          <div class="graf-valor">${m.totalCents ? fmtBRL(m.totalCents) : ""}</div>
+          <div class="graf-barra${i === d.vendasPorMes.length - 1 ? " atual" : ""}" style="height:${Math.max(3, Math.round((m.totalCents / max) * 100))}%"></div>
+          <div class="graf-rotulo">${rotuloMes(m.month)}</div>
+        </div>`).join("")}</div>`;
+  } else $("graf-vendas").innerHTML = "";
+  if (temFluxo) {
+    const max = Math.max(d.recebidoMesCents ?? 0, d.pagoMesCents ?? 0, 1);
+    const linha = (nome, valor, classe) => valor === null ? "" : `
+      <div class="graf-linha"><span class="nome">${nome}</span>
+        <div class="graf-trilha"><div class="graf-preench ${classe}" style="width:${Math.round((valor / max) * 100)}%"></div></div>
+        <strong>${fmtBRL(valor)}</strong></div>`;
+    $("graf-recebido-pago").innerHTML = "<h4 style='color:var(--secundaria); margin-top:16px'>Recebido × pago neste mês</h4>" +
+      linha("Recebido", d.recebidoMesCents, "") + linha("Pago", d.pagoMesCents, "pago");
+  } else $("graf-recebido-pago").innerHTML = "";
+}
+function renderAvisos(d) {
+  const hoje = hojeISO();
+  const itens = [
+    ...d.vencidasLista.map((b) => ({ b, rotulo: "Vencida", classe: "background:var(--perigo-fundo); color:var(--perigo)" })),
+    ...d.aVencerLista.map((b) => ({ b, rotulo: b.dueDate === hoje ? "Vence hoje" : "Vence amanhã", classe: "background:#f7e8c9; color:#7a5410" })),
+  ];
+  $("inicio-avisos").innerHTML = itens.length
+    ? `<div class="painel"><h3>Contas que precisam de atenção</h3><div style="margin-top:12px">${
+        itens.map(({ b, rotulo, classe }) => `
+          <button class="aviso-item" type="button" data-aviso="${b.id}">
+            <span><span class="situacao" style="${classe}">${rotulo}</span> <strong>${esc(b.description)}</strong>
+            <span style="color:var(--texto-suave)"> · ${b.kind === "receber" ? "a receber" : "a pagar"} de ${esc(b.contactName || "—")} · vence ${fmtData(b.dueDate)}</span></span>
+            <strong>${fmtBRL(b.remainingCents)}</strong>
+          </button>`).join("")}</div></div>`
+    : "";
+  document.querySelectorAll("[data-aviso]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const b = [...d.vencidasLista, ...d.aVencerLista].find((x) => x.id === btn.dataset.aviso);
+      if (b) irParaConta(b);
+    }));
+}
+function irParaConta(b) {
+  document.querySelector('.menu button[data-view="financeiro"]').click();
+  const tab = document.querySelector('#fin-tipos button[data-tipo="' + b.kind + '"]');
+  if (tab) tab.click();
+  if (b.status === "vencida") {
+    finFiltro = null;
+    $("fin-status").value = "vencidas";
+    carregarContas();
+  }
+}
+
+// ---------------- busca global ----------------
+const irParaView = (v) => document.querySelector('.menu button[data-view="' + v + '"]').click();
+let buscaTimer = null;
+$("busca-global").addEventListener("input", () => {
+  clearTimeout(buscaTimer);
+  buscaTimer = setTimeout(buscarGlobal, 250);
+});
+$("busca-global").addEventListener("focus", () => {
+  if ($("busca-global").value.trim().length >= 2) buscarGlobal();
+});
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    $("menu").classList.add("aberto");
+    $("busca-global").focus();
+  }
+  if (e.key === "Escape") $("busca-resultados").classList.add("oculto");
+});
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".busca-global")) $("busca-resultados").classList.add("oculto");
+});
+async function buscarGlobal() {
+  const q = $("busca-global").value.trim();
+  const box = $("busca-resultados");
+  if (q.length < 2 && !/^\d+$/.test(q)) { box.classList.add("oculto"); box.innerHTML = ""; return; }
+  const r = await api("/api/search?q=" + encodeURIComponent(q)).catch(() => null);
+  if (!r) return;
+  const grupos = [];
+  if (r.products.length) grupos.push(["Produtos", r.products.map((p) => ({
+    titulo: p.name, detalhe: p.sku + " · " + fmtBRL(p.priceCents),
+    acao: () => { irParaView("produtos"); $("prod-busca").value = p.name; carregarProdutos(); },
+  }))]);
+  if (r.contacts.length) grupos.push(["Contatos", r.contacts.map((c) => ({
+    titulo: c.name, detalhe: c.type === "cliente" ? "Cliente" : "Fornecedor",
+    acao: () => irParaView("contatos"),
+  }))]);
+  if (r.salesOrders.length) grupos.push(["Pedidos de venda", r.salesOrders.map((o) => ({
+    titulo: "Nº " + o.number + " · " + o.contactName, detalhe: fmtBRL(o.totalCents),
+    acao: () => abrirPedido("venda", o.id),
+  }))]);
+  if (r.purchaseOrders.length) grupos.push(["Pedidos de compra", r.purchaseOrders.map((o) => ({
+    titulo: "Nº " + o.number + " · " + o.contactName, detalhe: fmtBRL(o.totalCents),
+    acao: () => abrirPedido("compra", o.id),
+  }))]);
+  if (r.bills.length) grupos.push(["Contas", r.bills.map((b) => ({
+    titulo: b.description, detalhe: (b.kind === "receber" ? "a receber · " : "a pagar · ") + fmtBRL(b.remainingCents),
+    acao: () => irParaConta(b),
+  }))]);
+  box.innerHTML = grupos.length
+    ? grupos.map(([nome, itens]) => `<div class="busca-grupo">${nome}</div>` +
+        itens.map((it, i) => `<button class="busca-item" type="button" data-grupo="${nome}" data-idx="${i}"><span>${esc(it.titulo)}</span><span class="detalhe">${esc(it.detalhe)}</span></button>`).join("")).join("")
+    : '<div class="busca-grupo">Nada encontrado</div>';
+  box.classList.remove("oculto");
+  box.querySelectorAll(".busca-item").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const [, itens] = grupos.find(([nome]) => nome === btn.dataset.grupo);
+      box.classList.add("oculto");
+      itens[Number(btn.dataset.idx)].acao();
+    }));
 }
 
 // ---------------- produtos ----------------
@@ -1088,7 +1280,8 @@ function tabelaPedidos(orders, tipo) {
       <td>${o.number}</td><td>${fmtData(o.createdAt)}</td><td>${esc(o.contactName)}</td>
       <td>${o.items.map((i) => `${i.quantity}× ${esc(i.productName)}`).join("<br>")}</td>
       <td>${fmtBRL(o.totalCents)}</td><td>${fmtData(o.dueDate)}</td><td>${badge(o.status)}</td>
-      <td class="acoes">${o.status === "aberto" ? `
+      <td class="acoes"><button class="btn fantasma pequeno" data-detalhe="${o.id}" data-tipo="${tipo}" type="button">Ver</button>
+      ${o.status === "aberto" ? `
         ${pode(tipo === "venda" ? "vendas.atender" : "compras.receber") ? `<button class="btn pequeno" data-pedido="${acaoPrincipal}" data-id="${o.id}" data-tipo="${tipo}" type="button">${rotuloPrincipal}</button>
         <button class="btn secundario pequeno" data-pedido="${acaoPrincipal}-pago" data-id="${o.id}" data-tipo="${tipo}" type="button">${rotuloPrincipal} (já pago)</button>` : ""}
         ${pode(tipo === "venda" ? "vendas.cancelar" : "compras.cancelar") ? `<button class="btn perigo pequeno" data-pedido="cancel" data-id="${o.id}" data-tipo="${tipo}" type="button">Cancelar</button>` : ""}`
@@ -1123,6 +1316,76 @@ function ligarAcoesPedidos() {
   document.querySelectorAll("[data-pedido]").forEach((b) =>
     b.addEventListener("click", () => acaoPedido(b)));
 }
+function ligarDetalhes() {
+  document.querySelectorAll("[data-detalhe]").forEach((b) =>
+    b.addEventListener("click", () => abrirPedido(b.dataset.tipo, b.dataset.detalhe)));
+}
+
+// ---------------- detalhe do pedido (painel lateral) ----------------
+let drawerPedido = null;
+async function abrirPedido(tipo, id) {
+  const base = tipo === "venda" ? "/api/sales-orders/" : "/api/purchase-orders/";
+  const o = await api(base + id).catch(() => null);
+  if (!o) return;
+  drawerPedido = { tipo, order: o };
+  renderDrawer();
+  $("pedido-drawer").classList.remove("oculto");
+}
+function fecharDrawer() {
+  drawerPedido = null;
+  $("pedido-drawer").classList.add("oculto");
+}
+$("drawer-fechar").addEventListener("click", fecharDrawer);
+$("pedido-drawer").addEventListener("click", (e) => { if (e.target === $("pedido-drawer")) fecharDrawer(); });
+function renderDrawer() {
+  const { tipo, order: o } = drawerPedido;
+  const ehVenda = tipo === "venda";
+  $("drawer-titulo").textContent = (ehVenda ? "Pedido de venda nº " : "Pedido de compra nº ") + o.number;
+  const podePrincipal = pode(ehVenda ? "vendas.atender" : "compras.receber");
+  const podeCancelar = pode(ehVenda ? "vendas.cancelar" : "compras.cancelar");
+  const acaoPrincipal = ehVenda ? "attend" : "receive";
+  const rotuloPrincipal = ehVenda ? "Atender" : "Receber";
+  $("drawer-corpo").innerHTML = `
+    <p style="margin-bottom:4px"><strong>${esc(o.contactName)}</strong> · ${fmtData(o.createdAt)} · ${badge(o.status)}</p>
+    <p style="color:var(--texto-suave)">Vencimento da conta: ${fmtData(o.dueDate)} · Forma: ${esc(o.paymentMethod)}${o.category ? " · Categoria: " + esc(o.category) : ""}</p>
+    <table style="margin-top:14px"><thead><tr><th>Item</th><th>Qtd</th><th>Unitário</th><th>Total</th></tr></thead><tbody>
+      ${o.items.map((i) => `<tr><td>${esc(i.productName)}</td><td>${i.quantity}</td><td>${fmtBRL(i.unitValueCents)}</td><td>${fmtBRL(i.quantity * i.unitValueCents)}</td></tr>`).join("")}
+    </tbody></table>
+    <div class="total-pedido" style="margin-top:10px"><span>Subtotal</span><span>${fmtBRL(o.subtotalCents)}</span></div>
+    ${o.discountCents ? `<div class="total-pedido"><span>Desconto</span><span>− ${fmtBRL(o.discountCents)}</span></div>` : ""}
+    <div class="total-pedido"><span>Total</span><span class="valor">${fmtBRL(o.totalCents)}</span></div>
+    ${o.bill ? `<div class="alerta" style="margin-top:14px">Conta ${ehVenda ? "a receber" : "a pagar"} vinculada: <strong>${esc(SITUACOES[o.bill.status] || o.bill.status)}</strong> · restante ${fmtBRL(o.bill.remainingCents)} · vence ${fmtData(o.bill.dueDate)}</div>` : ""}
+    <div style="margin-top:18px; display:flex; gap:10px; flex-wrap:wrap">
+      ${o.status === "aberto" && podePrincipal ? `<button class="btn pequeno" data-pedido="${acaoPrincipal}" data-id="${o.id}" data-tipo="${tipo}" type="button">${rotuloPrincipal}</button>
+      <button class="btn secundario pequeno" data-pedido="${acaoPrincipal}-pago" data-id="${o.id}" data-tipo="${tipo}" type="button">${rotuloPrincipal} (já pago)</button>` : ""}
+      ${o.status !== "cancelado" && podeCancelar ? `<button class="btn perigo pequeno" data-pedido="cancel" data-id="${o.id}" data-tipo="${tipo}" type="button">Cancelar${o.status !== "aberto" ? " (estornar)" : ""}</button>` : ""}
+      <button class="btn fantasma pequeno" id="drawer-imprimir" type="button">Imprimir</button>
+    </div>`;
+  $("drawer-corpo").querySelectorAll("[data-pedido]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      await acaoPedido(b);
+      if (drawerPedido) abrirPedido(tipo, o.id);
+    }));
+  $("drawer-imprimir").addEventListener("click", imprimirPedido);
+}
+function imprimirPedido() {
+  if (!drawerPedido) return;
+  const { tipo, order: o } = drawerPedido;
+  $("print-area").innerHTML = `
+    <h1>${esc(empresa.name)}</h1>
+    <p>${tipo === "venda" ? "Pedido de venda" : "Pedido de compra"} nº ${o.number} · ${fmtData(o.createdAt)}</p>
+    <h2>${tipo === "venda" ? "Cliente" : "Fornecedor"}: ${esc(o.contactName)}</h2>
+    <table><thead><tr><th>Item</th><th>Qtd</th><th>Unitário</th><th>Total</th></tr></thead><tbody>
+      ${o.items.map((i) => `<tr><td>${esc(i.productName)}</td><td>${i.quantity}</td><td>${fmtBRL(i.unitValueCents)}</td><td>${fmtBRL(i.quantity * i.unitValueCents)}</td></tr>`).join("")}
+    </tbody></table>
+    <div class="totais">
+      <p>Subtotal: ${fmtBRL(o.subtotalCents)}</p>
+      ${o.discountCents ? `<p>Desconto: − ${fmtBRL(o.discountCents)}</p>` : ""}
+      <p><strong>Total: ${fmtBRL(o.totalCents)}</strong></p>
+      <p>Vencimento: ${fmtData(o.dueDate)} · Forma de pagamento: ${esc(o.paymentMethod)}</p>
+    </div>`;
+  window.print();
+}
 
 // ----- vendas -----
 async function carregarVendas() {
@@ -1137,13 +1400,24 @@ async function carregarVendas() {
   recalcularPedido("venda");
   $("venda-form-painel").classList.toggle("oculto", !pode("vendas.criar"));
   if (pode("vendas.ver")) {
-    const ord = await api("/api/sales-orders");
-    $("vendas-lista").innerHTML = tabelaPedidos(ord.orders, "venda");
+    await atualizarListaVendas();
   } else {
     $("vendas-lista").innerHTML = '<div class="vazio">Você não tem acesso à lista de pedidos de venda.</div>';
   }
-  ligarAcoesPedidos();
 }
+async function atualizarListaVendas() {
+  const qs = new URLSearchParams();
+  const busca = $("venda-busca").value.trim();
+  if (busca) qs.set("search", busca);
+  if ($("venda-status").value) qs.set("status", $("venda-status").value);
+  const ord = await api("/api/sales-orders" + (qs.toString() ? "?" + qs.toString() : ""));
+  $("vendas-lista").innerHTML = tabelaPedidos(ord.orders, "venda");
+  ligarAcoesPedidos();
+  ligarDetalhes();
+}
+let timerBuscaVenda = null;
+$("venda-busca").addEventListener("input", () => { clearTimeout(timerBuscaVenda); timerBuscaVenda = setTimeout(atualizarListaVendas, 300); });
+$("venda-status").addEventListener("change", atualizarListaVendas);
 $("venda-add-item").addEventListener("click", () => { $("venda-itens").appendChild(linhaItem("venda")); recalcularPedido("venda"); });
 $("venda-desconto").addEventListener("input", () => recalcularPedido("venda"));
 $("form-venda").addEventListener("submit", async (e) => {
@@ -1182,13 +1456,24 @@ async function carregarCompras() {
   recalcularPedido("compra");
   $("compra-form-painel").classList.toggle("oculto", !pode("compras.criar"));
   if (pode("compras.ver")) {
-    const ord = await api("/api/purchase-orders");
-    $("compras-lista").innerHTML = tabelaPedidos(ord.orders, "compra");
+    await atualizarListaCompras();
   } else {
     $("compras-lista").innerHTML = '<div class="vazio">Você não tem acesso à lista de pedidos de compra.</div>';
   }
-  ligarAcoesPedidos();
 }
+async function atualizarListaCompras() {
+  const qs = new URLSearchParams();
+  const busca = $("compra-busca").value.trim();
+  if (busca) qs.set("search", busca);
+  if ($("compra-status").value) qs.set("status", $("compra-status").value);
+  const ord = await api("/api/purchase-orders" + (qs.toString() ? "?" + qs.toString() : ""));
+  $("compras-lista").innerHTML = tabelaPedidos(ord.orders, "compra");
+  ligarAcoesPedidos();
+  ligarDetalhes();
+}
+let timerBuscaCompra = null;
+$("compra-busca").addEventListener("input", () => { clearTimeout(timerBuscaCompra); timerBuscaCompra = setTimeout(atualizarListaCompras, 300); });
+$("compra-status").addEventListener("change", atualizarListaCompras);
 $("compra-add-item").addEventListener("click", () => { $("compra-itens").appendChild(linhaItem("compra")); recalcularPedido("compra"); });
 $("form-compra").addEventListener("submit", async (e) => {
   e.preventDefault();
