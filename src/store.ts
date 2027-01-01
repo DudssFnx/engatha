@@ -80,11 +80,60 @@ export interface User {
   name: string;
   email: string;
   role: Role;
+  /** Permissões efetivas (módulos/subcategorias) — ver ALL_PERMISSIONS. */
+  permissions: string[];
   createdAt: string;
 }
 
-interface UserRecord extends User {
+interface UserRecord extends Omit<User, "permissions"> {
   passwordHash: string;
+  /** Permissões concedidas; undefined = acesso total (dono e registros antigos). */
+  permissions?: string[];
+}
+
+// ------------------------------------------------------------ permissões da equipe
+// Controle de acesso por categoria e subcategoria: cada chave libera uma
+// área concreta da API. O dono tem sempre todas; funcionário antigo sem a
+// lista gravada também (nada muda para quem já existia).
+export const ALL_PERMISSIONS = [
+  "produtos.ver", "produtos.editar",
+  "contatos.ver", "contatos.editar",
+  "estoque.saldos", "estoque.movimentar",
+  "vendas.ver", "vendas.criar", "vendas.atender", "vendas.cancelar",
+  "compras.ver", "compras.criar", "compras.receber", "compras.cancelar",
+  "financeiro.receber", "financeiro.pagar", "financeiro.fluxo", "financeiro.categorias",
+  "relatorios.vendas", "relatorios.financeiro", "relatorios.estoque", "relatorios.dre",
+] as const;
+export type Permission = (typeof ALL_PERMISSIONS)[number];
+
+/** Padrão de funcionário novo: operação do dia a dia, sem dinheiro nem relatórios. */
+export const DEFAULT_EMPLOYEE_PERMISSIONS: Permission[] = [
+  "produtos.ver", "produtos.editar",
+  "contatos.ver", "contatos.editar",
+  "estoque.saldos", "estoque.movimentar",
+  "vendas.ver", "vendas.criar", "vendas.atender",
+];
+
+export function effectivePermissions(u: {
+  role: Role;
+  permissions?: string[];
+}): string[] {
+  if (u.role === "dono" || !u.permissions) return [...ALL_PERMISSIONS];
+  const valid = new Set<string>(ALL_PERMISSIONS);
+  return u.permissions.filter((k) => valid.has(k));
+}
+
+export function hasPermission(
+  u: { role: Role; permissions?: string[] },
+  key: string,
+): boolean {
+  return effectivePermissions(u).includes(key);
+}
+
+function validPermissions(value: unknown): value is string[] {
+  if (!Array.isArray(value)) return false;
+  const valid = new Set<string>(ALL_PERMISSIONS);
+  return value.every((k) => typeof k === "string" && valid.has(k));
 }
 
 export interface Product {
@@ -295,9 +344,21 @@ function now(): string {
   return new Date().toISOString();
 }
 
+const spDateFmt = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Sao_Paulo",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/** Data (AAAA-MM-DD) de um instante ISO no fuso de São Paulo. */
+export function spDateStr(iso: string): string {
+  return spDateFmt.format(new Date(iso));
+}
+
 function publicUser(u: UserRecord): User {
-  const { passwordHash: _omit, ...rest } = u;
-  return rest;
+  const { passwordHash: _omit, permissions: _raw, ...rest } = u;
+  return { ...rest, permissions: effectivePermissions(u) };
 }
 
 /**
@@ -312,7 +373,10 @@ function publicUser(u: UserRecord): User {
 export interface EngathaStateSnapshot {
   version: 1;
   companies: Company[];
-  users: (User & { passwordHash: string })[];
+  users: (Omit<User, "permissions"> & {
+    passwordHash: string;
+    permissions?: string[];
+  })[];
   userIdByEmail: [string, string][];
   sessions: [string, string][];
   products: Product[];
@@ -438,7 +502,7 @@ export class EngathaStore {
 
   createEmployee(
     companyId: string,
-    input: { name: string; email: string; password: string },
+    input: { name: string; email: string; password: string; permissions?: string[] },
   ): Result<User> {
     const blocked = this.creationBlock(companyId);
     if (blocked) return blocked;
@@ -450,17 +514,41 @@ export class EngathaStore {
     if (this.userIdByEmail.has(email)) {
       return fail("email_em_uso", 409);
     }
+    let permissions: string[] = [...DEFAULT_EMPLOYEE_PERMISSIONS];
+    if (input.permissions !== undefined) {
+      if (!validPermissions(input.permissions)) {
+        return fail("dados_invalidos", 400);
+      }
+      permissions = [...new Set(input.permissions)];
+    }
     const user: UserRecord = {
       id: randomUUID(),
       companyId,
       name: input.name.trim(),
       email,
       role: "funcionario",
+      permissions,
       passwordHash: hashPassword(input.password),
       createdAt: now(),
     };
     this.users.set(user.id, user);
     this.userIdByEmail.set(email, user.id);
+    return { ok: true, value: publicUser(user) };
+  }
+
+  /** Troca as permissões de um funcionário. O dono sempre tem acesso total. */
+  setUserPermissions(
+    companyId: string,
+    userId: string,
+    permissions: string[],
+  ): Result<User> {
+    const user = this.users.get(userId);
+    if (!user || user.companyId !== companyId) {
+      return fail("nao_encontrado", 404);
+    }
+    if (user.role === "dono") return fail("dono_acesso_total", 422);
+    if (!validPermissions(permissions)) return fail("dados_invalidos", 400);
+    user.permissions = [...new Set(permissions)];
     return { ok: true, value: publicUser(user) };
   }
 
@@ -1268,7 +1356,7 @@ export class EngathaStore {
     const month = todayStr().slice(0, 7);
     let count = 0;
     for (const o of this.salesOrders.values()) {
-      if (o.companyId === companyId && o.createdAt.slice(0, 7) === month) {
+      if (o.companyId === companyId && spDateStr(o.createdAt).slice(0, 7) === month) {
         count += 1;
       }
     }
@@ -1385,8 +1473,8 @@ export class EngathaStore {
         o.companyId === companyId &&
         o.status === "atendido" &&
         o.attendedAt !== null &&
-        o.attendedAt.slice(0, 10) >= period.from &&
-        o.attendedAt.slice(0, 10) <= period.to,
+        spDateStr(o.attendedAt) >= period.from &&
+        spDateStr(o.attendedAt) <= period.to,
     );
     const totalCents = orders.reduce((sum, o) => sum + o.totalCents, 0);
     const subtotalCents = orders.reduce((sum, o) => sum + o.subtotalCents, 0);
@@ -1577,7 +1665,7 @@ export class EngathaStore {
     const lastExit = new Map<string, string>();
     for (const m of this.movements) {
       if (m.companyId !== companyId || m.type !== "saida") continue;
-      const day = m.createdAt.slice(0, 10);
+      const day = spDateStr(m.createdAt);
       if (day >= period.from && day <= period.to) exitsInPeriod.add(m.productId);
       const prev = lastExit.get(m.productId);
       if (!prev || day > prev) lastExit.set(m.productId, day);
@@ -1657,7 +1745,7 @@ export class EngathaStore {
         o.companyId === companyId &&
         o.status === "atendido" &&
         o.attendedAt !== null &&
-        o.attendedAt.slice(0, 7) === month,
+        spDateStr(o.attendedAt).slice(0, 7) === month,
     );
     let aReceber = 0;
     let aPagar = 0;
