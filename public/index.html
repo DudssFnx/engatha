@@ -254,6 +254,21 @@
       <label for="login-senha">Senha</label>
       <input id="login-senha" type="password" required autocomplete="current-password">
       <button class="btn largo" type="submit">Entrar</button>
+      <button class="btn fantasma pequeno" id="btn-esqueci" type="button" style="margin-top:8px">Esqueci minha senha</button>
+    </form>
+
+    <form id="form-esqueci" class="oculto">
+      <label for="esqueci-email">E-mail da conta</label>
+      <input id="esqueci-email" type="email" required autocomplete="email">
+      <button class="btn largo" type="submit">Enviar link de redefinição</button>
+      <p class="subtitulo" id="esqueci-msg" style="margin-top:10px"></p>
+    </form>
+
+    <form id="form-redefinir" class="oculto">
+      <p class="subtitulo" style="margin-bottom:10px">Defina a nova senha da sua conta.</p>
+      <label for="nova-senha">Nova senha (mínimo 6 caracteres)</label>
+      <input id="nova-senha" type="password" required minlength="6" autocomplete="new-password">
+      <button class="btn largo" type="submit">Redefinir senha</button>
     </form>
 
     <form id="form-cadastro" class="oculto">
@@ -268,6 +283,7 @@
       <button class="btn largo" type="submit">Criar conta e entrar</button>
     </form>
 
+    <div id="auth-ok" class="alerta oculto" style="margin-top:14px"></div>
     <div id="auth-erro" class="erro" role="alert"></div>
   </div>
 </div>
@@ -351,6 +367,7 @@
         <div class="campo"><label for="prod-busca">Buscar por nome ou SKU</label><input id="prod-busca" type="text" placeholder="Ex.: arroz ou ARZ-01"></div>
       </div>
       <div id="produtos-lista"></div>
+      <button class="btn fantasma oculto" id="produtos-mais" type="button" style="margin-top:12px">Mostrar mais</button>
     </section>
 
     <!-- CONTATOS -->
@@ -380,6 +397,7 @@
           <select id="cont-filtro"><option value="">Todos</option><option value="cliente">Clientes</option><option value="fornecedor">Fornecedores</option></select></div>
       </div>
       <div id="contatos-lista"></div>
+      <button class="btn fantasma oculto" id="contatos-mais" type="button" style="margin-top:12px">Mostrar mais</button>
     </section>
 
     <!-- ESTOQUE -->
@@ -459,6 +477,7 @@
         <button type="button" data-situacao="cancelado">Cancelados</button>
       </div>
       <div id="vendas-lista"></div>
+      <button class="btn fantasma oculto" id="vendas-mais" type="button" style="margin-top:12px">Mostrar mais</button>
     </section>
 
     <!-- COMPRAS -->
@@ -503,6 +522,7 @@
         <button type="button" data-situacao="cancelado">Cancelados</button>
       </div>
       <div id="compras-lista"></div>
+      <button class="btn fantasma oculto" id="compras-mais" type="button" style="margin-top:12px">Mostrar mais</button>
     </section>
 
     <!-- FINANCEIRO -->
@@ -530,7 +550,7 @@
       </div>
 
       <div class="painel" id="conta-painel">
-        <h3>Nova conta manual</h3>
+        <h3 id="conta-painel-titulo">Nova conta manual</h3>
         <form id="form-conta">
           <div class="form-grade">
             <div><label for="conta-tipo">Tipo</label>
@@ -547,7 +567,10 @@
               </select></div>
           </div>
           <div class="erro" id="conta-erro" role="alert"></div>
-          <div style="margin-top:16px"><button class="btn" type="submit">Lançar conta</button></div>
+          <div style="margin-top:16px; display:flex; gap:10px">
+            <button class="btn" id="conta-submit" type="submit">Lançar conta</button>
+            <button class="btn fantasma oculto" id="conta-cancelar-edicao" type="button">Cancelar edição</button>
+          </div>
         </form>
       </div>
 
@@ -588,6 +611,7 @@
           </select></div>
       </div>
       <div id="financeiro-lista"></div>
+      <button class="btn fantasma oculto" id="financeiro-mais" type="button" style="margin-top:12px">Mostrar mais</button>
     </section>
 
     <datalist id="categorias-list"></datalist>
@@ -680,6 +704,12 @@
         <div class="erro" id="planos-erro" role="alert"></div>
       </div>
       <div class="cartoes" id="planos-cartoes" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr))"></div>
+      <div class="painel" style="margin-top:18px">
+        <h3>Avisos por e-mail</h3>
+        <p class="subtitulo" id="email-status">Verificando…</p>
+        <button class="btn secundario oculto" id="btn-email-teste" type="button">Enviar e-mail de teste</button>
+        <div class="erro" id="email-erro" role="alert"></div>
+      </div>
     </section>
 
     <!-- EQUIPE -->
@@ -703,6 +733,29 @@
         </form>
       </div>
       <div id="equipe-lista"></div>
+      <div class="painel oculto" id="equipe-senha-painel" style="margin-top:18px">
+        <h3>Redefinir senha de <span id="senha-membro-nome"></span></h3>
+        <p class="subtitulo">A senha atual é substituída e as sessões abertas dele são encerradas.</p>
+        <form id="form-senha-membro">
+          <div class="form-grade">
+            <div><label for="membro-nova-senha">Nova senha (mínimo 6)</label><input id="membro-nova-senha" type="password" minlength="6" required></div>
+          </div>
+          <div class="erro" id="senha-erro" role="alert"></div>
+          <div style="margin-top:16px; display:flex; gap:10px">
+            <button class="btn" type="submit">Salvar nova senha</button>
+            <button class="btn fantasma" id="senha-cancelar" type="button">Fechar</button>
+          </div>
+        </form>
+      </div>
+      <div class="painel" style="margin-top:18px">
+        <h3>Backup da empresa</h3>
+        <p class="subtitulo">Um arquivo JSON com produtos, contatos, pedidos, contas e o histórico — guarde uma cópia fora do sistema.</p>
+        <button class="btn secundario" id="btn-backup" type="button">Baixar backup</button>
+      </div>
+      <div class="painel" style="margin-top:18px">
+        <h3>Atividades recentes</h3>
+        <div id="atividade-lista" style="margin-top:10px"></div>
+      </div>
       <div class="painel oculto" id="equipe-perm-painel" style="margin-top:18px">
         <h3>Permissões de <span id="perm-membro-nome"></span></h3>
         <div id="edit-perms" class="perms-arvore"></div>
@@ -742,6 +795,11 @@ const ERROS = {
   sku_duplicado: "Já existe um produto com este SKU nesta empresa.",
   sem_permissao: "Você não tem acesso a esta área.",
   sem_contato: "Escolha o contato digitando o nome e tocando na opção da lista.",
+  email_nao_configurado: "O e-mail não está configurado neste servidor. Fale com o dono da empresa para redefinir a senha pela tela Equipe.",
+  email_falhou: "Não foi possível enviar o e-mail agora. Tente de novo em instantes.",
+  token_invalido: "Link expirado ou inválido. Peça um novo em 'Esqueci minha senha'.",
+  conta_de_pedido: "Conta gerada por pedido não pode ser editada — ela acompanha o pedido.",
+  valor_menor_que_baixa: "O novo valor não pode ser menor do que o que já foi baixado.",
   sem_itens: "Adicione ao menos um item com produto escolhido da lista.",
   dono_acesso_total: "O dono sempre tem acesso total.",
   estoque_insuficiente: "Estoque insuficiente para concluir a operação.",
@@ -811,6 +869,46 @@ $("form-login").addEventListener("submit", async (e) => {
       body: JSON.stringify({ email: $("login-email").value, password: $("login-senha").value }),
     });
     entrar(r);
+  } catch (err) { mostrarErroAuth(err.message); }
+});
+$("btn-esqueci").addEventListener("click", () => {
+  $("form-esqueci").classList.toggle("oculto");
+  if (!$("form-esqueci").classList.contains("oculto")) $("esqueci-email").focus();
+});
+$("form-esqueci").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    limparErro("auth-erro");
+    await api("/api/auth/forgot", {
+      method: "POST",
+      body: JSON.stringify({ email: $("esqueci-email").value }),
+    });
+    $("esqueci-msg").textContent = "Se o e-mail estiver cadastrado, o link de redefinição foi enviado. Ele vale por 1 hora.";
+  } catch (err) { mostrarErroAuth(err.message); }
+});
+let tokenRedefinir = "";
+if (location.hash.startsWith("#redefinir=")) {
+  tokenRedefinir = location.hash.slice("#redefinir=".length);
+  $("form-login").classList.add("oculto");
+  $("form-cadastro").classList.add("oculto");
+  document.querySelector(".auth-tabs").classList.add("oculto");
+  $("form-redefinir").classList.remove("oculto");
+}
+$("form-redefinir").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    limparErro("auth-erro");
+    await api("/api/auth/reset", {
+      method: "POST",
+      body: JSON.stringify({ token: tokenRedefinir, password: $("nova-senha").value }),
+    });
+    history.replaceState(null, "", location.pathname);
+    $("form-redefinir").classList.add("oculto");
+    $("form-login").classList.remove("oculto");
+    document.querySelector(".auth-tabs").classList.remove("oculto");
+    const ok = $("auth-ok");
+    ok.textContent = "Senha redefinida. Entre com a nova senha.";
+    ok.classList.remove("oculto");
   } catch (err) { mostrarErroAuth(err.message); }
 });
 $("form-cadastro").addEventListener("submit", async (e) => {
@@ -1101,12 +1199,20 @@ function tabelaProdutos(products) {
       </td></tr>`).join("")
   }</tbody></table>`;
 }
-async function carregarProdutos() {
+const PAGINA = 20;
+let prodAcumulados = [], prodTotal = 0;
+async function carregarProdutos(mais = false) {
   $("produto-form-painel").classList.toggle("oculto", !pode("produtos.editar"));
   const busca = $("prod-busca").value.trim();
-  const r = await api("/api/products" + (busca ? "?search=" + encodeURIComponent(busca) : ""));
-  produtosCache = r.products;
-  $("produtos-lista").innerHTML = tabelaProdutos(r.products);
+  if (!mais) prodAcumulados = [];
+  const r = await api("/api/products?limit=" + PAGINA + "&offset=" + prodAcumulados.length + (busca ? "&search=" + encodeURIComponent(busca) : ""));
+  prodAcumulados = prodAcumulados.concat(r.products);
+  prodTotal = r.total ?? prodAcumulados.length;
+  produtosCache = prodAcumulados;
+  $("produtos-lista").innerHTML = tabelaProdutos(prodAcumulados);
+  const btnMais = $("produtos-mais");
+  btnMais.classList.toggle("oculto", prodAcumulados.length >= prodTotal);
+  btnMais.textContent = "Mostrar mais (" + (prodTotal - prodAcumulados.length) + " restantes)";
   document.querySelectorAll("[data-editar-prod]").forEach((b) =>
     b.addEventListener("click", () => editarProduto(b.dataset.editarProd)));
   document.querySelectorAll("[data-excluir-prod]").forEach((b) =>
@@ -1114,6 +1220,7 @@ async function carregarProdutos() {
 }
 let timerBusca;
 $("prod-busca").addEventListener("input", () => { clearTimeout(timerBusca); timerBusca = setTimeout(carregarProdutos, 250); });
+$("produtos-mais").addEventListener("click", () => carregarProdutos(true));
 function editarProduto(id) {
   const p = produtosCache.find((x) => x.id === id);
   if (!p) return;
@@ -1152,14 +1259,18 @@ $("form-produto").addEventListener("submit", async (e) => {
 });
 
 // ---------------- contatos ----------------
-async function carregarContatos() {
+let contAcumulados = [], contTotal = 0;
+async function carregarContatos(mais = false) {
   $("contato-form-painel").classList.toggle("oculto", !pode("contatos.editar"));
   const tipo = $("cont-filtro").value;
-  const r = await api("/api/contacts" + (tipo ? "?type=" + tipo : ""));
+  if (!mais) contAcumulados = [];
+  const r = await api("/api/contacts?limit=" + PAGINA + "&offset=" + contAcumulados.length + (tipo ? "&type=" + tipo : ""));
+  contAcumulados = contAcumulados.concat(r.contacts);
+  contTotal = r.total ?? contAcumulados.length;
   const lista = $("contatos-lista");
-  lista.innerHTML = r.contacts.length
+  lista.innerHTML = contAcumulados.length
     ? `<table><thead><tr><th>Nome</th><th>Tipo</th><th>E-mail</th><th>Telefone</th><th>Documento</th><th></th></tr></thead><tbody>${
-        r.contacts.map((c) => `<tr>
+        contAcumulados.map((c) => `<tr>
           <td>${esc(c.name)}</td><td>${c.type === "cliente" ? "Cliente" : "Fornecedor"}</td>
           <td>${esc(c.email)}</td><td>${esc(c.phone)}</td><td>${esc(c.document)}</td>
           <td class="acoes">${pode("contatos.editar") ? `
@@ -1169,7 +1280,7 @@ async function carregarContatos() {
     : '<div class="vazio">Nenhum contato encontrado.</div>';
   document.querySelectorAll("[data-editar-cont]").forEach((b) =>
     b.addEventListener("click", () => {
-      const c = r.contacts.find((x) => x.id === b.dataset.editarCont);
+      const c = contAcumulados.find((x) => x.id === b.dataset.editarCont);
       if (!c) return;
       $("cont-id").value = c.id; $("cont-nome").value = c.name; $("cont-tipo").value = c.type;
       $("cont-email").value = c.email; $("cont-fone").value = c.phone; $("cont-doc").value = c.document;
@@ -1183,8 +1294,15 @@ async function carregarContatos() {
       await api("/api/contacts/" + b.dataset.excluirCont, { method: "DELETE" });
       limparFormContato(); carregarContatos();
     }));
+  atualizarBotaoMaisContatos();
 }
-$("cont-filtro").addEventListener("change", carregarContatos);
+$("cont-filtro").addEventListener("change", () => carregarContatos());
+$("contatos-mais").addEventListener("click", () => carregarContatos(true));
+function atualizarBotaoMaisContatos() {
+  const btn = $("contatos-mais");
+  btn.classList.toggle("oculto", contAcumulados.length >= contTotal);
+  btn.textContent = "Mostrar mais (" + (contTotal - contAcumulados.length) + " restantes)";
+}
 function limparFormContato() {
   $("form-contato").reset(); $("cont-id").value = "";
   $("contato-form-titulo").textContent = "Novo contato";
@@ -1543,16 +1661,25 @@ async function carregarVendas() {
     $("vendas-lista").innerHTML = '<div class="vazio">Você não tem acesso à lista de pedidos de venda.</div>';
   }
 }
-async function atualizarListaVendas() {
+let vendaAcumulados = [], vendaTotal = 0;
+async function atualizarListaVendas(mais = false) {
   const qs = new URLSearchParams();
   const busca = $("venda-busca").value.trim();
   if (busca) qs.set("search", busca);
   if (vendaSituacao) qs.set("status", vendaSituacao);
-  const ord = await api("/api/sales-orders" + (qs.toString() ? "?" + qs.toString() : ""));
-  $("vendas-lista").innerHTML = tabelaPedidos(ord.orders, "venda");
+  if (!mais) vendaAcumulados = [];
+  qs.set("limit", PAGINA); qs.set("offset", vendaAcumulados.length);
+  const ord = await api("/api/sales-orders?" + qs.toString());
+  vendaAcumulados = vendaAcumulados.concat(ord.orders);
+  vendaTotal = ord.total ?? vendaAcumulados.length;
+  $("vendas-lista").innerHTML = tabelaPedidos(vendaAcumulados, "venda");
   ligarAcoesPedidos();
   ligarDetalhes();
+  const btn = $("vendas-mais");
+  btn.classList.toggle("oculto", vendaAcumulados.length >= vendaTotal);
+  btn.textContent = "Mostrar mais (" + (vendaTotal - vendaAcumulados.length) + " restantes)";
 }
+$("vendas-mais").addEventListener("click", () => atualizarListaVendas(true));
 let timerBuscaVenda = null;
 $("venda-busca").addEventListener("input", () => { clearTimeout(timerBuscaVenda); timerBuscaVenda = setTimeout(atualizarListaVendas, 300); });
 let vendaSituacao = "";
@@ -1611,16 +1738,25 @@ async function carregarCompras() {
     $("compras-lista").innerHTML = '<div class="vazio">Você não tem acesso à lista de pedidos de compra.</div>';
   }
 }
-async function atualizarListaCompras() {
+let compraAcumulados = [], compraTotal = 0;
+async function atualizarListaCompras(mais = false) {
   const qs = new URLSearchParams();
   const busca = $("compra-busca").value.trim();
   if (busca) qs.set("search", busca);
   if (compraSituacao) qs.set("status", compraSituacao);
-  const ord = await api("/api/purchase-orders" + (qs.toString() ? "?" + qs.toString() : ""));
-  $("compras-lista").innerHTML = tabelaPedidos(ord.orders, "compra");
+  if (!mais) compraAcumulados = [];
+  qs.set("limit", PAGINA); qs.set("offset", compraAcumulados.length);
+  const ord = await api("/api/purchase-orders?" + qs.toString());
+  compraAcumulados = compraAcumulados.concat(ord.orders);
+  compraTotal = ord.total ?? compraAcumulados.length;
+  $("compras-lista").innerHTML = tabelaPedidos(compraAcumulados, "compra");
   ligarAcoesPedidos();
   ligarDetalhes();
+  const btn = $("compras-mais");
+  btn.classList.toggle("oculto", compraAcumulados.length >= compraTotal);
+  btn.textContent = "Mostrar mais (" + (compraTotal - compraAcumulados.length) + " restantes)";
 }
+$("compras-mais").addEventListener("click", () => atualizarListaCompras(true));
 let timerBuscaCompra = null;
 $("compra-busca").addEventListener("input", () => { clearTimeout(timerBuscaCompra); timerBuscaCompra = setTimeout(atualizarListaCompras, 300); });
 let compraSituacao = "";
@@ -1702,7 +1838,8 @@ async function carregarFluxo() {
 }
 $("form-fluxo").addEventListener("submit", async (e) => { e.preventDefault(); if (pode("financeiro.fluxo")) carregarFluxo(); });
 
-async function carregarContas() {
+let contasAcumuladas = [], contasTotal = 0;
+async function carregarContas(mais = false) {
   const qs = new URLSearchParams();
   if (finTipo) qs.set("kind", finTipo);
   let status = finFiltro || $("fin-status").value;
@@ -1710,22 +1847,62 @@ async function carregarContas() {
   // sai da aba e fica apenas em Recebidas/Pagas.
   if (!finFiltro && status === "todas" && finTipo) status = "pendentes";
   if (status && status !== "todas") qs.set("filter", status);
-  const r = await api("/api/finance/bills" + (qs.toString() ? "?" + qs.toString() : ""));
-  window._contas = r.bills;
-  $("financeiro-lista").innerHTML = r.bills.length
+  if (!mais) contasAcumuladas = [];
+  qs.set("limit", PAGINA); qs.set("offset", contasAcumuladas.length);
+  const r = await api("/api/finance/bills?" + qs.toString());
+  contasAcumuladas = contasAcumuladas.concat(r.bills);
+  contasTotal = r.total ?? contasAcumuladas.length;
+  window._contas = contasAcumuladas;
+  $("financeiro-lista").innerHTML = contasAcumuladas.length
     ? `<table><thead><tr><th>Tipo</th><th>Descrição</th><th>Contato</th><th>Categoria</th><th>Vencimento</th><th>Valor</th><th>Pago</th><th>Restante</th><th>Situação</th><th></th></tr></thead><tbody>${
-        r.bills.map((b) => `<tr>
+        contasAcumuladas.map((b) => `<tr>
           <td>${b.kind === "receber" ? "A receber" : "A pagar"}</td>
           <td>${esc(b.description)}</td><td>${esc(b.contactName)}</td><td>${esc(b.category)}</td>
           <td>${fmtData(b.dueDate)}</td><td>${fmtBRL(b.amountCents)}</td>
           <td>${fmtBRL(b.paidCents)}</td><td><strong>${fmtBRL(b.remainingCents)}</strong></td>
           <td>${badge(b.status)}</td>
-          <td class="acoes">${b.status !== "baixada"
+          <td class="acoes">${b.originType === "manual"
+            ? `<button class="btn fantasma pequeno" data-editar-conta="${b.id}" type="button">Editar</button>` : ""}${b.status !== "baixada"
             ? `<button class="btn pequeno" data-baixar="${b.id}" type="button">Baixar</button>` : ""}</td></tr>`).join("")}</tbody></table>`
     : '<div class="vazio">Nenhuma conta encontrada.</div>';
   document.querySelectorAll("[data-baixar]").forEach((btn) =>
     btn.addEventListener("click", () => abrirBaixa(btn.dataset.baixar)));
+  document.querySelectorAll("[data-editar-conta]").forEach((btn) =>
+    btn.addEventListener("click", () => editarContaManual(btn.dataset.editarConta)));
+  const btnMais = $("financeiro-mais");
+  btnMais.classList.toggle("oculto", contasAcumuladas.length >= contasTotal);
+  btnMais.textContent = "Mostrar mais (" + (contasTotal - contasAcumuladas.length) + " restantes)";
 }
+$("financeiro-mais").addEventListener("click", () => carregarContas(true));
+
+// Edição de conta manual: reaproveita o formulário de nova conta.
+let editandoContaId = null;
+function editarContaManual(id) {
+  const b = (window._contas || []).find((x) => x.id === id);
+  if (!b) return;
+  editandoContaId = id;
+  $("conta-tipo").value = b.kind;
+  $("conta-tipo").disabled = true;
+  $("conta-descricao").value = b.description;
+  $("conta-contato").value = b.contactId || "";
+  $("conta-categoria").value = b.category || "";
+  $("conta-valor").value = (b.amountCents / 100).toFixed(2);
+  $("conta-vencimento").value = b.dueDate;
+  $("conta-forma").value = b.paymentMethod;
+  $("conta-painel-titulo").textContent = "Editar conta manual";
+  $("conta-submit").textContent = "Salvar alterações";
+  $("conta-cancelar-edicao").classList.remove("oculto");
+  $("conta-painel").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function sairEdicaoConta() {
+  editandoContaId = null;
+  $("conta-tipo").disabled = false;
+  $("conta-painel-titulo").textContent = "Nova conta manual";
+  $("conta-submit").textContent = "Lançar conta";
+  $("conta-cancelar-edicao").classList.add("oculto");
+  $("conta-descricao").value = ""; $("conta-valor").value = "";
+}
+$("conta-cancelar-edicao").addEventListener("click", sairEdicaoConta);
 document.querySelectorAll("#fin-tipos button").forEach((btn) => {
   btn.addEventListener("click", () => {
     document.querySelectorAll("#fin-tipos button").forEach((b) => b.classList.remove("ativo"));
@@ -1785,19 +1962,22 @@ $("form-conta").addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
     limparErro("conta-erro");
-    await api("/api/finance/bills", {
-      method: "POST",
-      body: JSON.stringify({
-        kind: $("conta-tipo").value,
-        description: $("conta-descricao").value,
-        contactId: $("conta-contato").value || null,
-        category: $("conta-categoria").value,
-        amountCents: Math.round(parseFloat($("conta-valor").value || "0") * 100),
-        dueDate: $("conta-vencimento").value,
-        paymentMethod: $("conta-forma").value,
-      }),
-    });
-    $("conta-descricao").value = ""; $("conta-valor").value = "";
+    const corpo = {
+      kind: $("conta-tipo").value,
+      description: $("conta-descricao").value,
+      contactId: $("conta-contato").value || null,
+      category: $("conta-categoria").value,
+      amountCents: Math.round(parseFloat($("conta-valor").value || "0") * 100),
+      dueDate: $("conta-vencimento").value,
+      paymentMethod: $("conta-forma").value,
+    };
+    if (editandoContaId) {
+      await api("/api/finance/bills/" + editandoContaId, { method: "PUT", body: JSON.stringify(corpo) });
+      sairEdicaoConta();
+    } else {
+      await api("/api/finance/bills", { method: "POST", body: JSON.stringify(corpo) });
+      $("conta-descricao").value = ""; $("conta-valor").value = "";
+    }
     await Promise.all([carregarContas(), carregarFluxo()]);
   } catch (err) { mostrarErro("conta-erro", err.message); }
 });
@@ -1909,8 +2089,25 @@ function barraUso(rotulo, usado, limite) {
   const pct = Math.max(2, Math.min(100, Math.round((usado / limite) * 100)));
   return `<div class="uso"><div class="uso-topo"><span>${rotulo}</span><strong>${usado} de ${limite}</strong></div><div class="uso-barra"><div class="${usado >= limite ? "cheio" : ""}" style="width:${pct}%"></div></div></div>`;
 }
+async function carregarEmailConfig() {
+  try {
+    const cfg = await api("/api/company/config");
+    $("email-status").textContent = cfg.emailConfigured
+      ? "Ativo: a recuperação de senha e o resumo diário de contas vencidas e a vencer são enviados por e-mail ao dono."
+      : "Não configurado neste servidor: a recuperação de senha por e-mail e os avisos de vencimento estão desligados (a redefinição pela tela Equipe continua funcionando).";
+    $("btn-email-teste").classList.toggle("oculto", !(cfg.emailConfigured && eu.role === "dono"));
+  } catch { $("email-status").textContent = ""; }
+}
+$("btn-email-teste").addEventListener("click", async () => {
+  try {
+    limparErro("email-erro");
+    await api("/api/company/test-email", { method: "POST" });
+    $("email-status").textContent = "E-mail de teste enviado para o seu e-mail de login.";
+  } catch (err) { mostrarErro("email-erro", err.message); }
+});
 async function carregarPlanos() {
   limparErro("planos-erro");
+  carregarEmailConfig();
   const b = await api("/api/billing");
   const atual = b.plans.find((p) => p.id === b.plan) || b.plans[0];
   $("plano-atual-nome").textContent = atual.name;
@@ -2040,7 +2237,8 @@ async function carregarEquipe() {
     r.users.map((u) => `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${u.role === "dono" ? "Dono" : "Funcionário"}</td>
       <td>${u.role === "dono" ? "Acesso total" : esc(resumo(u))}</td>
       <td class="acoes">${u.role !== "dono" && eu.role === "dono"
-        ? `<button class="btn fantasma pequeno" data-perms-user="${u.id}" type="button">Permissões</button>` : ""}</td></tr>`).join("")
+        ? `<button class="btn fantasma pequeno" data-perms-user="${u.id}" type="button">Permissões</button>
+           <button class="btn fantasma pequeno" data-senha-user="${u.id}" type="button">Senha</button>` : ""}</td></tr>`).join("")
   }</tbody></table>`;
   document.querySelectorAll("[data-perms-user]").forEach((b) =>
     b.addEventListener("click", () => {
@@ -2052,7 +2250,53 @@ async function carregarEquipe() {
       $("equipe-perm-painel").classList.remove("oculto");
       $("equipe-perm-painel").scrollIntoView({ behavior: "smooth", block: "start" });
     }));
+  document.querySelectorAll("[data-senha-user]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const u = r.users.find((x) => x.id === b.dataset.senhaUser);
+      if (!u) return;
+      editandoSenhaId = u.id;
+      $("senha-membro-nome").textContent = u.name;
+      $("equipe-senha-painel").classList.remove("oculto");
+      $("equipe-senha-painel").scrollIntoView({ behavior: "smooth", block: "start" });
+    }));
+  try {
+    const a = await api("/api/activity");
+    $("atividade-lista").innerHTML = a.entries.length
+      ? a.entries.map((e) => `<p style="padding:7px 0; border-bottom:1px solid var(--borda)"><strong>${esc(e.userName || "Sistema")}</strong> · ${esc(e.detail)} <span style="color:var(--texto-suave)">· ${fmtData(e.at)} ${String(e.at).slice(11, 16)}</span></p>`).join("")
+      : '<div class="vazio">Nenhuma atividade registrada ainda.</div>';
+  } catch { $("atividade-lista").innerHTML = ""; }
 }
+let editandoSenhaId = null;
+$("senha-cancelar").addEventListener("click", () => {
+  editandoSenhaId = null;
+  $("equipe-senha-painel").classList.add("oculto");
+});
+$("form-senha-membro").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!editandoSenhaId) return;
+  try {
+    limparErro("senha-erro");
+    await api("/api/users/" + editandoSenhaId + "/password", {
+      method: "PUT",
+      body: JSON.stringify({ password: $("membro-nova-senha").value }),
+    });
+    editandoSenhaId = null;
+    $("equipe-senha-painel").classList.add("oculto");
+    $("form-senha-membro").reset();
+  } catch (err) { mostrarErro("senha-erro", err.message); }
+});
+$("btn-backup").addEventListener("click", async () => {
+  const r = await fetch("/api/company/backup", {
+    headers: { authorization: "Bearer " + localStorage.getItem("engatha_token") },
+  });
+  if (!r.ok) return;
+  const blob = await r.blob();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "engatha-backup.json";
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
 $("perm-cancelar").addEventListener("click", () => {
   editandoPermsId = null;
   $("equipe-perm-painel").classList.add("oculto");
