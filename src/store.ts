@@ -9,7 +9,7 @@
 // PostgreSQL (src/persistence.ts) grava/restaura snapshots dela com
 // serialize()/restore(), sem mudar as rotas.
 
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { hashPassword, verifyPassword, newSessionToken } from "./auth.js";
 
 export type Role = "dono" | "funcionario";
@@ -362,6 +362,10 @@ export function spDateStr(iso: string): string {
   return spDateFmt.format(new Date(iso));
 }
 
+function valorLog(cents: number): string {
+  return "R$ " + (cents / 100).toFixed(2).replace(".", ",");
+}
+
 function publicUser(u: UserRecord): User {
   const { passwordHash: _omit, permissions: _raw, ...rest } = u;
   return { ...rest, permissions: effectivePermissions(u) };
@@ -376,6 +380,21 @@ function publicUser(u: UserRecord): User {
  * pedidos (ver listCategories), então voltam junto com eles no restore.
  * Tudo aqui é JSON puro (é o que vai para a coluna jsonb no Postgres).
  */
+export interface ActivityEntry {
+  id: string;
+  companyId: string;
+  userId: string | null;
+  userName: string;
+  action: string;
+  detail: string;
+  at: string;
+}
+
+export interface PasswordResetRecord {
+  userId: string;
+  expiresAt: string;
+}
+
 export interface EngathaStateSnapshot {
   version: 1;
   companies: Company[];
@@ -393,6 +412,9 @@ export interface EngathaStateSnapshot {
   bills: Bill[];
   orderSeq: [string, number][];
   stripeEvents: string[];
+  activity?: ActivityEntry[];
+  passwordResets?: [string, PasswordResetRecord][];
+  lastDigest?: [string, string][];
 }
 
 export class EngathaStore {
@@ -407,7 +429,10 @@ export class EngathaStore {
   private purchaseOrders = new Map<string, PurchaseOrder>();
   private bills = new Map<string, Bill>();
   private orderSeq = new Map<string, number>(); // `${companyId}:venda|compra` -> último número
-  private stripeEvents = new Set<string>(); // ids de eventos do Stripe já processados (idempotência)
+  private stripeEvents = new Set<string>();
+  private activity: ActivityEntry[] = [];
+  private passwordResets = new Map<string, PasswordResetRecord>();
+  private lastDigest = new Map<string, string>(); // ids de eventos do Stripe já processados (idempotência)
 
   // ------------------------------------------------------------ contas
 
@@ -581,6 +606,7 @@ export class EngathaStore {
   createProduct(
     companyId: string,
     input: Omit<Product, "id" | "companyId" | "createdAt" | "updatedAt">,
+    userId?: string,
   ): Result<Product> {
     const blocked = this.creationBlock(companyId);
     if (blocked) return blocked;
@@ -603,6 +629,7 @@ export class EngathaStore {
       updatedAt: now(),
     };
     this.products.set(product.id, product);
+    if (userId) this.log(companyId, userId, "produto_criado", `Produto ${product.name} (${product.sku}) criado`);
     return { ok: true, value: product };
   }
 
@@ -632,8 +659,10 @@ export class EngathaStore {
     return { ok: true, value: updated };
   }
 
-  deleteProduct(companyId: string, id: string): Result<{ id: string }> {
-    if (!this.getProduct(companyId, id)) return fail("nao_encontrado", 404);
+  deleteProduct(companyId: string, id: string, userId?: string): Result<{ id: string }> {
+    const existente = this.getProduct(companyId, id);
+    if (!existente) return fail("nao_encontrado", 404);
+    if (userId) this.log(companyId, userId, "produto_excluido", `Produto ${existente.name} (${existente.sku}) excluído`);
     this.products.delete(id);
     this.movements = this.movements.filter(
       (m) => !(m.companyId === companyId && m.productId === id),
@@ -898,6 +927,7 @@ export class EngathaStore {
       attendedAt: null,
     };
     this.salesOrders.set(order.id, order);
+    this.log(companyId, userId, "venda_criada", `Venda nº ${order.number} — ${order.contactName} — ${valorLog(order.totalCents)}`);
     return { ok: true, value: order };
   }
 
@@ -971,6 +1001,7 @@ export class EngathaStore {
       });
       bill.updatedAt = now();
     }
+    this.log(companyId, userId, "venda_atendida", `Venda nº ${order.number} atendida — ${valorLog(order.totalCents)}`);
     order.status = "atendido";
     order.billId = bill.id;
     order.attendedAt = now();
@@ -1010,6 +1041,7 @@ export class EngathaStore {
         `Estorno da venda nº ${order.number}`,
       );
     }
+    this.log(companyId, userId, "venda_cancelada", `Venda nº ${order.number} cancelada`);
     order.status = "cancelado";
     order.updatedAt = now();
     return { ok: true, value: order };
@@ -1025,6 +1057,7 @@ export class EngathaStore {
     companyId: string,
     id: string,
     stage: SalesOrderStatus,
+    userId?: string,
   ): Result<SalesOrder> {
     const order = this.getSalesOrder(companyId, id);
     if (!order) return fail("nao_encontrado", 404);
@@ -1040,6 +1073,7 @@ export class EngathaStore {
     }
     order.status = stage;
     order.updatedAt = now();
+    this.log(companyId, userId ?? null, "venda_etapa", `Venda nº ${order.number} agora está ${stage}`);
     return { ok: true, value: order };
   }
 
@@ -1109,6 +1143,7 @@ export class EngathaStore {
       receivedAt: null,
     };
     this.purchaseOrders.set(order.id, order);
+    this.log(companyId, userId, "compra_criada", `Compra nº ${order.number} — ${order.contactName} — ${valorLog(order.totalCents)}`);
     return { ok: true, value: order };
   }
 
@@ -1174,6 +1209,7 @@ export class EngathaStore {
       });
       bill.updatedAt = now();
     }
+    this.log(companyId, userId, "compra_recebida", `Compra nº ${order.number} recebida — ${valorLog(order.totalCents)}`);
     order.status = "recebido";
     order.billId = bill.id;
     order.receivedAt = now();
@@ -1234,6 +1270,7 @@ export class EngathaStore {
         `Estorno da compra nº ${order.number}`,
       );
     }
+    this.log(companyId, userId, "compra_cancelada", `Compra nº ${order.number} cancelada`);
     order.status = "cancelado";
     order.updatedAt = now();
     return { ok: true, value: order };
@@ -1308,6 +1345,7 @@ export class EngathaStore {
       originType: "manual",
       originId: null,
     });
+    this.log(companyId, userId, "conta_criada", `Conta ${input.kind === "receber" ? "a receber" : "a pagar"} "${input.description}" — ${valorLog(input.amountCents)}`);
     return { ok: true, value: this.billView(bill) };
   }
 
@@ -1383,6 +1421,7 @@ export class EngathaStore {
       createdAt: now(),
     });
     bill.updatedAt = now();
+    this.log(companyId, userId, "conta_baixa", `Baixa de ${valorLog(input.amountCents)} em "${bill.description}"`);
     return { ok: true, value: this.billView(bill) };
   }
 
@@ -1993,6 +2032,180 @@ export class EngathaStore {
    * desanexado da store (mexer no snapshot não mexe nos dados vivos).
    * É o que a persistência grava no Postgres (coluna jsonb).
    */
+  // ------------------------------------------------------------ atividades
+
+  /** Registra um fato no histórico da empresa (quem fez o quê). */
+  log(
+    companyId: string,
+    userId: string | null,
+    action: string,
+    detail: string,
+  ): void {
+    const userName = userId
+      ? (this.users.get(userId)?.name ?? "")
+      : "Sistema";
+    this.activity.push({
+      id: randomUUID(),
+      companyId,
+      userId,
+      userName,
+      action,
+      detail,
+      at: now(),
+    });
+    if (this.activity.length > 5000) {
+      this.activity = this.activity.slice(-4000);
+    }
+  }
+
+  listActivity(companyId: string, limit = 50): ActivityEntry[] {
+    return this.activity
+      .filter((a) => a.companyId === companyId)
+      .slice(-limit)
+      .reverse();
+  }
+
+  // ------------------------------------------------------------ senhas
+
+  /** Cria um token de redefinição (guardado como hash) válido por 1 hora. */
+  createPasswordReset(
+    email: string,
+  ): { token: string; user: UserRecord } | null {
+    const userId = this.userIdByEmail.get(email.trim().toLowerCase());
+    const user = userId ? this.users.get(userId) : undefined;
+    if (!user) return null;
+    const token = randomUUID() + randomUUID();
+    const hash = createHash("sha256").update(token).digest("hex");
+    this.passwordResets.set(hash, {
+      userId: user.id,
+      expiresAt: new Date(Date.now() + 3600000).toISOString(),
+    });
+    return { token, user };
+  }
+
+  /** Troca a senha a partir do token; derruba as sessões do usuário. */
+  resetPassword(token: string, newPassword: string): Result<User> {
+    const hash = createHash("sha256").update(token).digest("hex");
+    const rec = this.passwordResets.get(hash);
+    if (!rec || rec.expiresAt < now()) {
+      if (rec) this.passwordResets.delete(hash);
+      return fail("token_invalido", 400);
+    }
+    const user = this.users.get(rec.userId);
+    if (!user) return fail("token_invalido", 400);
+    user.passwordHash = hashPassword(newPassword);
+    this.passwordResets.delete(hash);
+    for (const [t, uid] of this.sessions) {
+      if (uid === user.id) this.sessions.delete(t);
+    }
+    this.log(user.companyId, user.id, "senha_redefinida", "Senha trocada pelo link de recuperação");
+    return { ok: true, value: publicUser(user) };
+  }
+
+  /** O dono redefine a senha de um membro da equipe (e derruba as sessões dele). */
+  setUserPassword(
+    companyId: string,
+    targetId: string,
+    newPassword: string,
+  ): Result<User> {
+    const user = this.users.get(targetId);
+    if (!user || user.companyId !== companyId) {
+      return fail("nao_encontrado", 404);
+    }
+    user.passwordHash = hashPassword(newPassword);
+    for (const [t, uid] of this.sessions) {
+      if (uid === user.id) this.sessions.delete(t);
+    }
+    return { ok: true, value: publicUser(user) };
+  }
+
+  // ------------------------------------------------------------ contas: edição
+
+  /** Edita uma conta MANUAL (de pedido, não: ela nasce do atendimento). */
+  updateBill(
+    companyId: string,
+    userId: string,
+    id: string,
+    input: {
+      description: string;
+      contactId?: string | null;
+      category?: string;
+      amountCents: number;
+      dueDate: string;
+      paymentMethod: PaymentMethod;
+    },
+  ): Result<BillView> {
+    const bill = this.getBill(companyId, id);
+    if (!bill || bill.cancelled) return fail("nao_encontrado", 404);
+    if (bill.originType !== "manual") return fail("conta_de_pedido", 422);
+    if (input.amountCents <= 0) return fail("valor_invalido", 422);
+    if (input.amountCents < this.paidOf(bill)) {
+      return fail("valor_menor_que_baixa", 422);
+    }
+    let contactName = "";
+    if (input.contactId) {
+      const contact = this.getContact(companyId, input.contactId);
+      if (!contact) return fail("nao_encontrado", 404);
+      contactName = contact.name;
+    }
+    bill.description = input.description;
+    bill.contactId = input.contactId ?? null;
+    bill.contactName = contactName;
+    bill.category = input.category ?? "";
+    bill.amountCents = input.amountCents;
+    bill.dueDate = input.dueDate;
+    bill.paymentMethod = input.paymentMethod;
+    bill.updatedAt = now();
+    this.log(companyId, userId, "conta_editada", `Conta "${bill.description}" editada`);
+    return { ok: true, value: this.billView(bill) };
+  }
+
+  // ------------------------------------------------------------ backup e avisos
+
+  /** Exporta tudo da empresa em JSON (sem hashes de senha). */
+  exportCompany(companyId: string) {
+    const company = this.companies.get(companyId);
+    return {
+      exportedAt: now(),
+      company,
+      users: [...this.users.values()]
+        .filter((u) => u.companyId === companyId)
+        .map((u) => publicUser(u)),
+      products: this.listProducts(companyId),
+      contacts: this.listContacts(companyId),
+      movements: this.movements.filter((m) => m.companyId === companyId),
+      salesOrders: this.listSalesOrders(companyId),
+      purchaseOrders: this.listPurchaseOrders(companyId),
+      bills: this.listBills(companyId),
+      activity: this.listActivity(companyId, 200),
+    };
+  }
+
+  /** Contas que pedem atenção (vencidas + vencem hoje/amanhã) para o aviso. */
+  billsAttention(companyId: string): BillView[] {
+    const d = this.dashboard(companyId);
+    return [...d.vencidasLista, ...d.aVencerLista];
+  }
+
+  digestSentOn(companyId: string): string | null {
+    return this.lastDigest.get(companyId) ?? null;
+  }
+
+  markDigestSent(companyId: string, date: string): void {
+    this.lastDigest.set(companyId, date);
+  }
+
+  companiesWithOwners(): { company: Company; owner: UserRecord }[] {
+    const out: { company: Company; owner: UserRecord }[] = [];
+    for (const company of this.companies.values()) {
+      const owner = [...this.users.values()].find(
+        (u) => u.companyId === company.id && u.role === "dono",
+      );
+      if (owner) out.push({ company, owner });
+    }
+    return out;
+  }
+
   serialize(): EngathaStateSnapshot {
     return structuredClone({
       version: 1,
@@ -2008,6 +2221,9 @@ export class EngathaStore {
       bills: [...this.bills.values()],
       orderSeq: [...this.orderSeq.entries()],
       stripeEvents: [...this.stripeEvents],
+      activity: [...this.activity],
+      passwordResets: [...this.passwordResets.entries()],
+      lastDigest: [...this.lastDigest.entries()],
     });
   }
 
@@ -2057,5 +2273,13 @@ export class EngathaStore {
     this.bills = new Map(s.bills.map((b) => [b.id, b]));
     this.orderSeq = new Map(s.orderSeq);
     this.stripeEvents = new Set(s.stripeEvents);
+    // Campos novos: snapshots antigos não os têm — nascem vazios.
+    this.activity = Array.isArray(s.activity) ? [...s.activity] : [];
+    this.passwordResets = new Map(
+      Array.isArray(s.passwordResets) ? s.passwordResets : [],
+    );
+    this.lastDigest = new Map(
+      Array.isArray(s.lastDigest) ? s.lastDigest : [],
+    );
   }
 }
