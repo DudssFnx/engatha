@@ -60,6 +60,7 @@ import {
   PostgresPersistence,
   initPersistence,
 } from "./persistence.js";
+import { emailProviderFromEnv, type EmailProvider } from "./email.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -67,6 +68,7 @@ export interface BuiltApp {
   app: FastifyInstance;
   store: EngathaStore;
   billing: BillingProvider;
+  email: EmailProvider | null;
 }
 
 declare module "fastify" {
@@ -222,6 +224,7 @@ const BILL_STATUS_LABEL: Record<string, string> = {
 export function buildApp(
   opts: {
     billing?: BillingProvider;
+    email?: EmailProvider | null;
     /** Rótulo do health: de onde os dados sobrevivem a um restart. */
     persistence?: "postgres" | "memory";
     /**
@@ -234,6 +237,7 @@ export function buildApp(
 ): BuiltApp {
   const store = new EngathaStore();
   const billing = opts.billing ?? createBillingProvider();
+  const email = opts.email !== undefined ? opts.email : emailProviderFromEnv();
   // trustProxy: atrás do proxy do Render, req.ip é o IP real do visitante
   // (sem isso todos compartilhariam o IP do proxy nos limites abaixo).
   const app = Fastify({ logger: false, trustProxy: true });
@@ -301,6 +305,37 @@ export function buildApp(
     sendResult(reply, result);
   });
 
+  // Recuperação de senha por e-mail: resposta sempre genérica (não revela
+  // se o e-mail existe); sem provedor de e-mail configurado, 503 claro.
+  app.post("/api/auth/forgot", async (req, reply) => {
+    const b = bodyOf(req);
+    if (!isStr(b.email, 3) || !String(b.email).includes("@")) return invalid(reply);
+    if (!email) return reply.code(503).send({ error: "email_nao_configurado" });
+    const criado = store.createPasswordReset(b.email as string);
+    if (criado) {
+      const base = (process.env.PUBLIC_BASE_URL ?? "").replace(/\/$/, "");
+      const link = `${base}/#redefinir=${criado.token}`;
+      try {
+        await email.send(
+          criado.user.email,
+          "Redefinir sua senha — Engatha",
+          `Olá, ${criado.user.name}.\n\nRecebemos um pedido para redefinir a senha da sua conta no Engatha.\nAbra o link abaixo (vale por 1 hora):\n\n${link}\n\nSe não foi você, ignore este e-mail.`,
+        );
+      } catch {
+        return reply.code(502).send({ error: "email_falhou" });
+      }
+    }
+    reply.send({ ok: true });
+  });
+
+  app.post("/api/auth/reset", async (req, reply) => {
+    const b = bodyOf(req);
+    if (!isStr(b.token, 10) || !isStr(b.password, 6)) return invalid(reply);
+    const r = store.resetPassword(b.token as string, b.password as string);
+    if (!r.ok) return reply.code(r.status).send({ error: r.error });
+    reply.send({ ok: true });
+  });
+
   // Hook de autenticação para tudo que vem depois (rotas logadas).
   const requireAuth = async (req: FastifyRequest, reply: FastifyReply) => {
     const header = req.headers.authorization ?? "";
@@ -319,6 +354,16 @@ export function buildApp(
     keys.some((k) => hasPermission(req.user!, k));
   const semPermissao = (reply: FastifyReply) =>
     reply.code(403).send({ error: "sem_permissao" });
+
+  // Paginação opcional das listas: ?limit=20&offset=40 (sem limit, tudo).
+  function paginar<T>(req: FastifyRequest, itens: T[]): { page: T[]; total: number } {
+    const q = req.query as Record<string, string>;
+    const total = itens.length;
+    if (q.limit === undefined) return { page: itens, total };
+    const limit = Math.max(1, Math.min(100, Number(q.limit) || 20));
+    const offset = Math.max(0, Number(q.offset) || 0);
+    return { page: itens.slice(offset, offset + limit), total };
+  }
 
   app.post("/api/auth/logout", { preHandler: requireAuth }, async (req, reply) => {
     const header = req.headers.authorization ?? "";
@@ -373,6 +418,17 @@ export function buildApp(
     );
   });
 
+  app.put("/api/users/:id/password", { preHandler: requireAuth }, async (req, reply) => {
+    if (req.user!.role !== "dono") return semPermissao(reply);
+    const b = bodyOf(req);
+    if (!isStr(b.password, 6)) return invalid(reply);
+    const { id } = req.params as { id: string };
+    const r = store.setUserPassword(req.user!.companyId, id, b.password as string);
+    if (!r.ok) return reply.code(r.status).send({ error: r.error });
+    store.log(req.user!.companyId, req.user!.id, "senha_redefinida", `Senha de ${r.value.name} redefinida pelo dono`);
+    reply.send(r.value);
+  });
+
   // ---------------------------------------------------------- produtos
 
   app.get("/api/products", { preHandler: requireAuth }, async (req, reply) => {
@@ -381,7 +437,8 @@ export function buildApp(
       return semPermissao(reply);
     }
     const q = (req.query as Record<string, string>).search ?? "";
-    reply.send({ products: store.listProducts(req.user!.companyId, q) });
+    const { page, total } = paginar(req, store.listProducts(req.user!.companyId, q));
+    reply.send({ products: page, total });
   });
 
   function productInput(req: FastifyRequest) {
@@ -410,7 +467,7 @@ export function buildApp(
     if (!can(req, "produtos.editar")) return semPermissao(reply);
     const input = productInput(req);
     if (!input) return invalid(reply);
-    sendResult(reply, store.createProduct(req.user!.companyId, input), 201);
+    sendResult(reply, store.createProduct(req.user!.companyId, input, req.user!.id), 201);
   });
 
   app.get("/api/products/:id", { preHandler: requireAuth }, async (req, reply) => {
@@ -434,7 +491,7 @@ export function buildApp(
   app.delete("/api/products/:id", { preHandler: requireAuth }, async (req, reply) => {
     if (!can(req, "produtos.editar")) return semPermissao(reply);
     const { id } = req.params as { id: string };
-    sendResult(reply, store.deleteProduct(req.user!.companyId, id));
+    sendResult(reply, store.deleteProduct(req.user!.companyId, id, req.user!.id));
   });
 
   // ---------------------------------------------------------- contatos
@@ -452,7 +509,8 @@ export function buildApp(
     if (type !== undefined && type !== "cliente" && type !== "fornecedor") {
       return invalid(reply);
     }
-    reply.send({ contacts: store.listContacts(req.user!.companyId, type) });
+    const { page, total } = paginar(req, store.listContacts(req.user!.companyId, type));
+    reply.send({ contacts: page, total });
   });
 
   function contactInput(req: FastifyRequest) {
@@ -544,12 +602,11 @@ export function buildApp(
     ) {
       return invalid(reply);
     }
-    reply.send({
-      orders: store.listSalesOrders(req.user!.companyId, {
-        search: q.search,
-        status: q.status,
-      }),
-    });
+    const { page, total } = paginar(
+      req,
+      store.listSalesOrders(req.user!.companyId, { search: q.search, status: q.status }),
+    );
+    reply.send({ orders: page, total });
   });
 
   app.post("/api/sales-orders", { preHandler: requireAuth }, async (req, reply) => {
@@ -600,6 +657,7 @@ export function buildApp(
       req.user!.companyId,
       id,
       stage as "aberto" | "separando" | "enviado" | "entregue",
+      req.user!.id,
     );
     if (!r.ok) return reply.code(r.status).send({ error: r.error });
     reply.send(r.value);
@@ -668,12 +726,11 @@ export function buildApp(
     ) {
       return invalid(reply);
     }
-    reply.send({
-      orders: store.listPurchaseOrders(req.user!.companyId, {
-        search: q.search,
-        status: q.status,
-      }),
-    });
+    const { page, total } = paginar(
+      req,
+      store.listPurchaseOrders(req.user!.companyId, { search: q.search, status: q.status }),
+    );
+    reply.send({ orders: page, total });
   });
 
   app.post("/api/purchase-orders", { preHandler: requireAuth }, async (req, reply) => {
@@ -755,7 +812,8 @@ export function buildApp(
         b.kind === "receber" ? podeReceber : podePagar,
       );
     }
-    reply.send({ bills });
+    const { page, total } = paginar(req, bills);
+    reply.send({ bills: page, total });
   });
 
   app.post("/api/finance/bills", { preHandler: requireAuth }, async (req, reply) => {
@@ -786,6 +844,36 @@ export function buildApp(
       paymentMethod: b.paymentMethod as PaymentMethod,
     });
     sendResult(reply, result, 201);
+  });
+
+  app.put("/api/finance/bills/:id", { preHandler: requireAuth }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const atual = store.getBill(req.user!.companyId, id);
+    if (!atual) return reply.code(404).send({ error: "nao_encontrado" });
+    if (!can(req, atual.kind === "receber" ? "financeiro.receber" : "financeiro.pagar")) {
+      return semPermissao(reply);
+    }
+    const b = bodyOf(req);
+    if (
+      !isStr(b.description, 1) ||
+      !isPosInt(b.amountCents) ||
+      !isDateStr(b.dueDate) ||
+      !isPaymentMethod(b.paymentMethod) ||
+      (b.contactId !== undefined && b.contactId !== null && typeof b.contactId !== "string") ||
+      (b.category !== undefined && typeof b.category !== "string")
+    ) {
+      return invalid(reply);
+    }
+    const r = store.updateBill(req.user!.companyId, req.user!.id, id, {
+      description: b.description as string,
+      contactId: (b.contactId as string | null) ?? null,
+      category: b.category as string | undefined,
+      amountCents: b.amountCents as number,
+      dueDate: b.dueDate as string,
+      paymentMethod: b.paymentMethod as PaymentMethod,
+    });
+    if (!r.ok) return reply.code(r.status).send({ error: r.error });
+    reply.send(r.value);
   });
 
   app.post("/api/finance/bills/:id/payments", { preHandler: requireAuth }, async (req, reply) => {
@@ -897,6 +985,43 @@ export function buildApp(
       purchaseOrders: can(req, "compras.ver") ? r.purchaseOrders : [],
       bills: r.bills.filter((b) => (b.kind === "receber" ? rec : pag)),
     });
+  });
+
+  // ---------------------------------------------------------- empresa: backup, atividades, e-mail
+
+  app.get("/api/company/backup", { preHandler: requireAuth }, async (req, reply) => {
+    if (req.user!.role !== "dono") return semPermissao(reply);
+    const backup = store.exportCompany(req.user!.companyId);
+    reply
+      .header("content-disposition", 'attachment; filename="engatha-backup.json"')
+      .send(backup);
+  });
+
+  app.get("/api/activity", { preHandler: requireAuth }, async (req, reply) => {
+    if (req.user!.role !== "dono") return semPermissao(reply);
+    reply.send({ entries: store.listActivity(req.user!.companyId, 50) });
+  });
+
+  app.get("/api/company/config", { preHandler: requireAuth }, async (req, reply) => {
+    reply.send({
+      emailConfigured: email !== null,
+      stripeConfigured: billing.configured,
+    });
+  });
+
+  app.post("/api/company/test-email", { preHandler: requireAuth }, async (req, reply) => {
+    if (req.user!.role !== "dono") return semPermissao(reply);
+    if (!email) return reply.code(503).send({ error: "email_nao_configurado" });
+    try {
+      await email.send(
+        req.user!.email,
+        "E-mail de teste — Engatha",
+        "Este é um e-mail de teste do Engatha. Se você recebeu, os avisos por e-mail estão funcionando.",
+      );
+    } catch {
+      return reply.code(502).send({ error: "email_falhou" });
+    }
+    reply.send({ ok: true });
   });
 
   // ---------------------------------------------------------- relatórios (Fase 4)
@@ -1159,7 +1284,7 @@ export function buildApp(
     });
   });
 
-  return { app, store, billing };
+  return { app, store, billing, email };
 }
 
 // ------------------------------------------------------------ boot
@@ -1172,7 +1297,7 @@ if (isMain) {
     // Com DATABASE_URL no ambiente, o estado é restaurado do Postgres
     // ANTES de ouvir; sem a variável, memória pura (health diz "memory").
     let persistence: PostgresPersistence | null = null;
-    const { app, store } = buildApp({
+    const { app, store, email } = buildApp({
       persistence: process.env.DATABASE_URL ? "postgres" : "memory",
       onMutate: () => persistence?.scheduleSave(),
     });
@@ -1190,6 +1315,47 @@ if (isMain) {
     try {
       await app.listen({ port, host: "0.0.0.0" });
       console.log(`engatha ouvindo em http://localhost:${port}`);
+
+      // Avisos de vencimento por e-mail: no máximo 1 resumo por dia e por
+      // empresa, checado a cada 6 horas (e 2 min após a subida). Sem
+      // provedor de e-mail configurado, o laço nem é criado.
+      if (email) {
+        const fmtDataBR = (iso: string) => {
+          const [y, m, d] = iso.split("-");
+          return `${d}/${m}/${y}`;
+        };
+        const enviarAvisos = async () => {
+          const hoje = new Intl.DateTimeFormat("en-CA", {
+            timeZone: "America/Sao_Paulo",
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+          }).format(new Date());
+          for (const { company, owner } of store.companiesWithOwners()) {
+            try {
+              if (store.digestSentOn(company.id) === hoje) continue;
+              const contas = store.billsAttention(company.id);
+              if (!contas.length) continue;
+              const linhas = contas
+                .map(
+                  (b) =>
+                    `- ${b.description} (${b.kind === "receber" ? "a receber" : "a pagar"}) — vence ${fmtDataBR(b.dueDate)} — restante R$ ${(b.remainingCents / 100).toFixed(2).replace(".", ",")}`,
+                )
+                .join("\n");
+              await email.send(
+                owner.email,
+                "Contas que precisam de atenção — Engatha",
+                `Olá, ${owner.name}.\n\nEstas contas da ${company.name} estão vencidas ou vencendo hoje/amanhã:\n\n${linhas}\n\nAbra o Engatha para dar baixa ou conferir os detalhes.`,
+              );
+              store.markDigestSent(company.id, hoje);
+            } catch (err) {
+              console.error("[engatha] aviso de vencimento falhou:", err);
+            }
+          }
+        };
+        setTimeout(() => void enviarAvisos(), 120000).unref();
+        setInterval(() => void enviarAvisos(), 6 * 3600000).unref();
+      }
     } catch (err) {
       console.error(err);
       process.exit(1);
